@@ -70,6 +70,15 @@ function getParticipantColor(name = '') {
   return PARTICIPANT_PALETTE[index];
 }
 
+function getVideoGridLayoutClass(participantCount) {
+  if (participantCount <= 1) return 'ms-video-grid--count-1';
+  if (participantCount === 2) return 'ms-video-grid--count-2';
+  if (participantCount <= 4) return 'ms-video-grid--count-3-4';
+  if (participantCount <= 6) return 'ms-video-grid--count-5-6';
+  if (participantCount <= 9) return 'ms-video-grid--count-7-9';
+  return 'ms-video-grid--count-10-plus';
+}
+
 export function MeetingRoomPage() {
   const { meetingId } = useParams();
   const location = useLocation();
@@ -906,7 +915,7 @@ export function MeetingRoomPage() {
             </div>
           )}
 
-          <div className="ms-video-grid">
+          <div className={`ms-video-grid ${getVideoGridLayoutClass(allDisplayParticipants.length)}`}>
             {allDisplayParticipants.map((participant) => (
               <VideoTile
                 key={participant.id}
