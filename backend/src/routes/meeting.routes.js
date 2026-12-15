@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import * as meetingController from '../controllers/meeting.controller.js';
-import recordingRoutes from './recording.routes.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { validateRequest } from '../middleware/validate.middleware.js';
 import {
@@ -72,9 +71,6 @@ router.post(
   validateRequest,
   meetingController.endMeeting
 );
-
-// Mount meeting recording routes
-router.use('/:meetingId/recordings', recordingRoutes);
 
 export default router;
 

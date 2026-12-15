@@ -5,7 +5,6 @@ This guide details the deployment architecture, configuration requirements, secu
 - **Backend**: [Render](https://render.com/) (Native Node.js Web Service)
 - **Database**: [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) (Managed Cloud Database)
 - **Media Engine**: [LiveKit Cloud](https://livekit.io/cloud) (Managed WebRTC Selective Forwarding Unit)
-- **Recordings Storage**: Cloud Object Storage (AWS S3 or Cloudflare R2)
 
 ---
 
@@ -26,13 +25,7 @@ flowchart TD
 
     subgraph ManagedMedia["Media & WebRTC (LiveKit Cloud)"]
         Client -->|WebRTC RTP / UDP Audio & Video| LKCloud["LiveKit Cloud SFU (wss://*.livekit.cloud)"]
-        RenderAPI -->|Token Generation & Egress REST API| LKCloud
-        LKCloud -->|HMAC Lifecycle Webhooks| RenderAPI
-    end
-
-    subgraph ObjectStorage["Recording Media Storage"]
-        LKCloud -->|Direct MP4 Composite Upload| S3Storage[("Cloudflare R2 / AWS S3")]
-        RenderAPI -->|Stream / Download Playback| S3Storage
+        RenderAPI -->|Token Generation API| LKCloud
     end
 ```
 
@@ -80,13 +73,6 @@ flowchart TD
 - `LIVEKIT_URL`: LiveKit Cloud WebSocket URL (`wss://<project-subdomain>.livekit.cloud`).
 - `LIVEKIT_API_KEY`: API Key from LiveKit Cloud dashboard.
 - `LIVEKIT_API_SECRET`: API Secret from LiveKit Cloud dashboard.
-- `MOCK_EGRESS`: `false` (mock egress is rejected at startup in production mode).
-- `EGRESS_STORAGE_TYPE`: `s3` (for cloud storage) or `local`.
-- `EGRESS_S3_KEY`: S3 / R2 Access Key ID.
-- `EGRESS_S3_SECRET`: S3 / R2 Secret Access Key.
-- `EGRESS_S3_BUCKET`: Recording bucket name.
-- `EGRESS_S3_REGION`: Storage region (e.g., `us-east-1` or `auto` for Cloudflare R2).
-- `EGRESS_S3_ENDPOINT`: (Optional) Custom S3 endpoint for Cloudflare R2 or MinIO.
 
 ---
 
@@ -103,10 +89,6 @@ flowchart TD
 ### D. Media Engine: LiveKit Cloud
 - **Project Setup**: Create a free project at [livekit.io/cloud](https://livekit.io/cloud).
 - **Edge Routing & TURN**: LiveKit Cloud automatically provisions global edge nodes, TURN servers, UDP port 7882, and TCP fallback port 7881. No firewall or NAT configuration is required.
-- **Webhooks**: Register your Render backend webhook URL in the LiveKit Cloud dashboard:
-  ```text
-  https://<service-name>.onrender.com/api/livekit/webhooks
-  ```
 
 ---
 
@@ -138,15 +120,7 @@ flowchart TD
 5. In **Advanced Settings**, set **Health Check Path** to `/api/health`.
 6. Click **Create Web Service** and wait for the initial build to complete. Note your assigned URL (`https://<service-name>.onrender.com`).
 
-### Step 4: Configure LiveKit Webhooks
-1. Return to the LiveKit Cloud dashboard -> **Settings -> Webhooks**.
-2. Add a new webhook destination:
-   ```text
-   https://<service-name>.onrender.com/api/livekit/webhooks
-   ```
-3. Save the webhook configuration.
-
-### Step 5: Vercel Frontend Deployment
+### Step 4: Vercel Frontend Deployment
 1. Log in to [Vercel](https://vercel.com/) and click **Add New... -> Project**.
 2. Import the `gunasekhar7093/MeetSpace` repository.
 3. In Project Settings:
@@ -158,7 +132,7 @@ flowchart TD
    - `VITE_STUN_SERVER_URL`: `stun:stun.l.google.com:19302`
 5. Click **Deploy**. Note your assigned frontend URL (`https://<project-name>.vercel.app`).
 
-### Step 6: CORS & Cookie Synchronization
+### Step 5: CORS & Cookie Synchronization
 1. Return to the Render dashboard -> `meetspace-backend` -> **Environment**.
 2. Update `FRONTEND_URL` to your exact Vercel production URL:
    ```text

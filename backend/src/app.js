@@ -36,7 +36,7 @@ export function createApp() {
           upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
         },
       },
-      crossOriginResourcePolicy: { policy: 'cross-origin' }, // Required for video stream range requests
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
       crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     })
   );
@@ -51,7 +51,7 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests with no origin (e.g. mobile apps, curl, server-to-server webhooks)
+        // Allow requests with no origin (e.g. mobile apps, curl)
         if (!origin) return callback(null, true);
         if (allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
           return callback(null, true);
@@ -64,13 +64,9 @@ export function createApp() {
         'Content-Type',
         'Authorization',
         'X-Request-Id',
-        'Range',
       ],
       exposedHeaders: [
         'X-Request-Id',
-        'Content-Range',
-        'Accept-Ranges',
-        'Content-Length',
       ],
       maxAge: 86400, // 24 hours preflight cache
     })
@@ -83,15 +79,7 @@ export function createApp() {
   app.use('/api', generalApiLimiter);
 
   // 6. Request Body Parsing with Strict Size Limits
-  app.use(
-    express.json({
-      limit: '32kb',
-      verify: (req, _res, buf) => {
-        // Capture unaltered raw body for LiveKit HMAC webhook signature verification
-        req.rawBody = buf.toString('utf8');
-      },
-    })
-  );
+  app.use(express.json({ limit: '32kb' }));
   app.use(express.urlencoded({ extended: true, limit: '32kb' }));
   app.use(cookieParser());
 

@@ -1,6 +1,6 @@
 # MeetSpace — Video Conferencing Platform
 
-MeetSpace is a full-stack video conferencing application inspired by Google Meet, featuring LiveKit SFU media streaming, Socket.IO real-time signaling, meeting management, screen sharing, and meeting recording.
+MeetSpace is a full-stack video conferencing application inspired by Google Meet, featuring LiveKit SFU media streaming, Socket.IO real-time signaling, meeting management, and screen sharing.
 
 ---
 
@@ -9,7 +9,6 @@ MeetSpace is a full-stack video conferencing application inspired by Google Meet
 - **Frontend**: React (v18), Vite, React Router v6, Axios, Lucide Icons, LiveKit Client SDK (`livekit-client`).
 - **Backend**: Node.js, Express, MongoDB (Mongoose), JWT Auth (Access + HttpOnly Rotating Refresh Tokens), Socket.IO.
 - **Media Engine**: LiveKit SFU (Selective Forwarding Unit) on port `7880`.
-- **Recording**: LiveKit Egress with server-side composite recording, HTTP 206 range streaming, and MP4 downloads.
 
 ---
 
@@ -84,9 +83,6 @@ FRONTEND_URL=http://localhost:5173
 LIVEKIT_URL=ws://127.0.0.1:7880
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=secret
-MOCK_EGRESS=true
-RECORDINGS_DIR=./recordings
-EGRESS_STORAGE_TYPE=local
 ```
 
 ### Frontend (`MeetSpace/.env`)
@@ -100,7 +96,7 @@ VITE_STUN_SERVER_URL=stun:stun.l.google.com:19302
 
 ## 🧪 Testing & Verification
 
-- **Run all 100 backend automated tests across 7 test suites**:
+- **Run all backend automated tests**:
   ```powershell
   npm --prefix backend test
   ```

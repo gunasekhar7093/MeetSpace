@@ -70,38 +70,12 @@ describe('MeetSpace Phase 9 Production Hardening & Health Tests', () => {
     assert.ok(res.headers['content-security-policy']);
   });
 
-  it('Scenario 6: Production env validation rejects MOCK_EGRESS=true in production', () => {
+  it('Scenario 6: Production env validation rejects weak or dev JWT secrets', () => {
     const prevEnv = process.env.NODE_ENV;
-    const prevMock = process.env.MOCK_EGRESS;
-
-    try {
-      process.env.NODE_ENV = 'production';
-      process.env.MOCK_EGRESS = 'true';
-      process.env.MONGODB_URI = 'mongodb+srv://user:pass@cluster.mongodb.net/prod';
-      process.env.JWT_ACCESS_SECRET = 'a_very_strong_production_secret_key_exceeding_32_characters_1';
-      process.env.JWT_REFRESH_SECRET = 'a_very_strong_production_secret_key_exceeding_32_characters_2';
-      process.env.LIVEKIT_API_KEY = 'real_prod_key';
-      process.env.LIVEKIT_API_SECRET = 'real_prod_secret_32_characters_minimum';
-      process.env.LIVEKIT_URL = 'wss://livekit.meetspace.app';
-
-      assert.throws(
-        () => validateRequiredEnv(),
-        /MOCK_EGRESS=true is strictly prohibited in production mode/
-      );
-    } finally {
-      process.env.NODE_ENV = prevEnv;
-      process.env.MOCK_EGRESS = prevMock;
-    }
-  });
-
-  it('Scenario 7: Production env validation rejects weak or dev JWT secrets', () => {
-    const prevEnv = process.env.NODE_ENV;
-    const prevMock = process.env.MOCK_EGRESS;
     const prevSecret = process.env.JWT_ACCESS_SECRET;
 
     try {
       process.env.NODE_ENV = 'production';
-      process.env.MOCK_EGRESS = 'false';
       process.env.MONGODB_URI = 'mongodb+srv://user:pass@cluster.mongodb.net/prod';
       process.env.JWT_ACCESS_SECRET = 'meetspace-dev-access-jwt-secret-phase4-2026'; // Known dev secret
       process.env.JWT_REFRESH_SECRET = 'a_very_strong_production_secret_key_exceeding_32_characters_2';
@@ -112,19 +86,16 @@ describe('MeetSpace Phase 9 Production Hardening & Health Tests', () => {
       );
     } finally {
       process.env.NODE_ENV = prevEnv;
-      process.env.MOCK_EGRESS = prevMock;
       process.env.JWT_ACCESS_SECRET = prevSecret;
     }
   });
 
-  it('Scenario 8: Production env validation rejects default LiveKit credentials', () => {
+  it('Scenario 7: Production env validation rejects default LiveKit credentials', () => {
     const prevEnv = process.env.NODE_ENV;
-    const prevMock = process.env.MOCK_EGRESS;
     const prevKey = process.env.LIVEKIT_API_KEY;
 
     try {
       process.env.NODE_ENV = 'production';
-      process.env.MOCK_EGRESS = 'false';
       process.env.MONGODB_URI = 'mongodb+srv://user:pass@cluster.mongodb.net/prod';
       process.env.JWT_ACCESS_SECRET = 'a_very_strong_production_secret_key_exceeding_32_characters_1';
       process.env.JWT_REFRESH_SECRET = 'a_very_strong_production_secret_key_exceeding_32_characters_2';
@@ -138,7 +109,6 @@ describe('MeetSpace Phase 9 Production Hardening & Health Tests', () => {
       );
     } finally {
       process.env.NODE_ENV = prevEnv;
-      process.env.MOCK_EGRESS = prevMock;
       process.env.LIVEKIT_API_KEY = prevKey;
     }
   });

@@ -11,7 +11,6 @@ const SENSITIVE_KEYS = new Set([
   'jwt_access_secret',
   'jwt_refresh_secret',
   'livekit_api_secret',
-  'egress_s3_secret',
 ]);
 
 export function maskSensitiveData(data) {

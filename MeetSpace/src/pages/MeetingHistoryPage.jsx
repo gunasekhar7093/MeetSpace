@@ -11,14 +11,12 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
-  Film,
 } from 'lucide-react';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
-import { RecordingsModal } from '../components/meeting/RecordingsModal';
 import { useToast } from '../hooks/useAppContext';
 import { meetingService } from '../services/meetingService';
 import {
@@ -50,7 +48,6 @@ export function MeetingHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedMeeting, setSelectedMeeting] = useState(null);
-  const [selectedRecordingsMeeting, setSelectedRecordingsMeeting] = useState(null);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -228,19 +225,10 @@ export function MeetingHistoryPage() {
                       ? `Ended ${formatMeetingDate(meeting.endedAt)} at ${formatMeetingTime(
                           meeting.endedAt
                         )}`
-                      : 'Session recorded'}
+                      : 'Session logged'}
                   </span>
 
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setSelectedRecordingsMeeting(meeting)}
-                      title="View meeting recordings"
-                    >
-                      <Film size={14} />
-                      <span>Recordings</span>
-                    </Button>
                     <Button
                       variant="outline"
                       size="sm"
@@ -364,13 +352,6 @@ export function MeetingHistoryPage() {
           </div>
         )}
       </Modal>
-
-      <RecordingsModal
-        isOpen={Boolean(selectedRecordingsMeeting)}
-        onClose={() => setSelectedRecordingsMeeting(null)}
-        meetingId={selectedRecordingsMeeting?.meetingId}
-        meetingTitle={selectedRecordingsMeeting?.title}
-      />
     </DashboardLayout>
   );
 }

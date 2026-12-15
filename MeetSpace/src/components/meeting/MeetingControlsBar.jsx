@@ -11,8 +11,6 @@ import {
   Shield,
   PhoneOff,
   Power,
-  CircleDot,
-  Film,
 } from 'lucide-react';
 import './meeting.css';
 
@@ -25,10 +23,6 @@ export function MeetingControlsBar({
   participantCount,
   unreadCount,
   isHost,
-  isRecording = false,
-  recordingStatus = 'idle',
-  onToggleRecording,
-  onOpenRecordings,
   onToggleMute,
   onToggleCamera,
   onToggleScreenShare,
@@ -61,51 +55,6 @@ export function MeetingControlsBar({
           >
             <Shield size={18} />
             <span className="ms-ctrl-label">Host Controls</span>
-          </button>
-        )}
-
-        {isHost && (
-          <button
-            type="button"
-            className={`ms-ctrl-btn ${isRecording ? 'ms-ctrl-btn--recording' : ''}`}
-            onClick={onToggleRecording}
-            title={
-              recordingStatus === 'recording'
-                ? 'Stop recording'
-                : recordingStatus === 'starting'
-                  ? 'Recording starting...'
-                  : recordingStatus === 'stopping'
-                    ? 'Recording stopping...'
-                    : 'Record meeting'
-            }
-            aria-label="Toggle recording"
-          >
-            {isRecording ? (
-              <span className="ms-rec-dot" style={{ margin: 4 }} />
-            ) : (
-              <CircleDot size={18} color="#f87171" />
-            )}
-            <span className="ms-ctrl-label">
-              {recordingStatus === 'recording'
-                ? 'Stop Rec'
-                : recordingStatus === 'starting'
-                  ? 'Starting...'
-                  : recordingStatus === 'stopping'
-                    ? 'Stopping...'
-                    : 'Record'}
-            </span>
-          </button>
-        )}
-
-        {onOpenRecordings && (
-          <button
-            type="button"
-            className="ms-ctrl-btn"
-            onClick={onOpenRecordings}
-            title="Meeting recordings"
-          >
-            <Film size={18} />
-            <span className="ms-ctrl-label">Recordings</span>
           </button>
         )}
       </div>

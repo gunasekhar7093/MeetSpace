@@ -1,7 +1,6 @@
 import Meeting from '../models/Meeting.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { generateMeetingId } from '../utils/meetingId.utils.js';
-import { finalizeActiveRecordingsOnMeetingEnd } from './egress.service.js';
 
 const SAFE_USER_FIELDS = 'name email avatar role';
 const SCHEDULED_JOIN_WINDOW_MS = 15 * 60 * 1000;
@@ -366,9 +365,6 @@ export async function endMeeting(meetingId, userId) {
   }
 
   await meeting.save();
-
-  // Finalize any active LiveKit recordings when meeting is ended
-  await finalizeActiveRecordingsOnMeetingEnd(meeting.meetingId);
 
   const duration = calculateDuration(meeting.startedAt, meeting.endedAt);
 

@@ -66,16 +66,6 @@ export const meetingJoinLimiter = createLimiter({
 });
 
 /**
- * Rate limit for recording start and stop operations
- * 20 operations per 15 minutes per IP
- */
-export const recordingLimiter = createLimiter({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  message: 'Recording operation rate limit exceeded. Please wait a few moments before trying again.',
-});
-
-/**
  * General API global limiter
  * 500 requests per 15 minutes per IP
  */

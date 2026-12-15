@@ -16,16 +16,6 @@ const env = {
   LIVEKIT_URL: process.env.LIVEKIT_URL || 'ws://127.0.0.1:7880',
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY || 'devkey',
   LIVEKIT_API_SECRET: process.env.LIVEKIT_API_SECRET || 'secret',
-  MOCK_EGRESS: process.env.MOCK_EGRESS === 'true',
-  RECORDINGS_DIR: process.env.RECORDINGS_DIR
-    ? path.resolve(process.cwd(), process.env.RECORDINGS_DIR)
-    : path.resolve(process.cwd(), 'recordings'),
-  EGRESS_STORAGE_TYPE: process.env.EGRESS_STORAGE_TYPE || 'local',
-  EGRESS_S3_KEY: process.env.EGRESS_S3_KEY || '',
-  EGRESS_S3_SECRET: process.env.EGRESS_S3_SECRET || '',
-  EGRESS_S3_BUCKET: process.env.EGRESS_S3_BUCKET || '',
-  EGRESS_S3_REGION: process.env.EGRESS_S3_REGION || 'us-east-1',
-  EGRESS_S3_ENDPOINT: process.env.EGRESS_S3_ENDPOINT || '',
 };
 
 const REQUIRED_ENV_KEYS = [
@@ -56,13 +46,6 @@ export function validateRequiredEnv() {
 
   // 2. Strict Production Readiness Validations
   if (isProduction) {
-    // Prohibit mock recording services in production
-    if (process.env.MOCK_EGRESS === 'true') {
-      throw new Error(
-        '[Security Error] MOCK_EGRESS=true is strictly prohibited in production mode. Real LiveKit Egress is required.'
-      );
-    }
-
     // Prohibit insecure or development JWT secrets
     const accessSecret = process.env.JWT_ACCESS_SECRET?.trim() || '';
     const refreshSecret = process.env.JWT_REFRESH_SECRET?.trim() || '';
@@ -106,18 +89,6 @@ export function validateRequiredEnv() {
       throw new Error(
         `[Security Error] Insecure LiveKit URL "${lkUrl}" in production. Production must use a secure wss:// URL.`
       );
-    }
-
-    // Validate S3 storage configuration if S3 storage is specified
-    if (process.env.EGRESS_STORAGE_TYPE === 's3') {
-      const s3Missing = ['EGRESS_S3_KEY', 'EGRESS_S3_SECRET', 'EGRESS_S3_BUCKET'].filter(
-        (key) => !process.env[key]?.trim()
-      );
-      if (s3Missing.length > 0) {
-        throw new Error(
-          `[Security Error] Missing S3 storage credentials for EGRESS_STORAGE_TYPE=s3: ${s3Missing.join(', ')}.`
-        );
-      }
     }
   }
 }

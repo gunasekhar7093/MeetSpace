@@ -32,14 +32,6 @@ diagnostic.data/
 journal/
 !MeetSpace/src/data/
 
-# Meeting recordings & media files
-recordings/
-backend/recordings/
-**/recordings/
-*.mp4
-*.webm
-*.mkv
-
 # Logs & debugging
 logs/
 *.log

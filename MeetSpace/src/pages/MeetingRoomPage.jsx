@@ -10,7 +10,6 @@ import {
   RotateCcw,
   AlertCircle,
   Users,
-  Loader2,
 } from 'lucide-react';
 import { VideoTile } from '../components/meeting/VideoTile';
 import { MeetingChat } from '../components/meeting/MeetingChat';
@@ -18,7 +17,6 @@ import { ParticipantsPanel } from '../components/meeting/ParticipantsPanel';
 import { MeetingControlsBar } from '../components/meeting/MeetingControlsBar';
 import { MeetingInfoModal } from '../components/meeting/MeetingInfoModal';
 import { HostControlsModal } from '../components/meeting/HostControlsModal';
-import { RecordingsModal } from '../components/meeting/RecordingsModal';
 import { Modal } from '../components/common/Modal';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
@@ -26,7 +24,6 @@ import { useAuth, useMeetings, useToast } from '../hooks/useAppContext';
 import { meetingService } from '../services/meetingService';
 import { socketService } from '../services/socketService';
 import { livekitService } from '../services/livekitService';
-import { recordingService } from '../services/recordingService';
 import apiClient from '../services/apiClient';
 import { formatElapsedTimer } from '../utils/formatters';
 import { buildMeetingLink, copyTextToClipboard } from '../utils/meetingHelpers';
@@ -120,18 +117,6 @@ export function MeetingRoomPage() {
   const [exitState, setExitState] = useState(null); // null | 'left' | 'ended'
   const [endedSummary, setEndedSummary] = useState(null);
 
-  // Phase 8: LiveKit Egress Recording State
-  const [recordingState, setRecordingState] = useState({
-    status: 'idle', // 'idle' | 'starting' | 'recording' | 'stopping' | 'completed' | 'failed'
-    recordingId: null,
-    startedAt: null,
-  });
-  const [recordingElapsedSeconds, setRecordingElapsedSeconds] = useState(0);
-  const [showRecordingsModal, setShowRecordingsModal] = useState(false);
-  const [showStartRecordConfirm, setShowStartRecordConfirm] = useState(false);
-  const [showStopRecordConfirm, setShowStopRecordConfirm] = useState(false);
-  const [submittingRecordAction, setSubmittingRecordAction] = useState(false);
-
   const activeSidebarRef = useRef(activeSidebar);
   useEffect(() => {
     activeSidebarRef.current = activeSidebar;
@@ -208,14 +193,6 @@ export function MeetingRoomPage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [loadingRoom, roomError, exitState]);
-
-  useEffect(() => {
-    if (recordingState.status !== 'recording') return undefined;
-    const recTimer = setInterval(() => {
-      setRecordingElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(recTimer);
-  }, [recordingState.status]);
 
   const hostId = meeting?.host?._id || meeting?.host?.id || meeting?.host;
   const isCurrentUserHost = Boolean(
@@ -529,40 +506,6 @@ export function MeetingRoomPage() {
       showToast(payload?.message || 'Meeting real-time error.', 'error');
     });
 
-    const unsubRecStarted = socketService.on('recording:started', (payload) => {
-      setRecordingState({
-        status: 'recording',
-        recordingId: payload?.recordingId || null,
-        startedAt: payload?.startedAt || new Date().toISOString(),
-      });
-      setRecordingElapsedSeconds(0);
-      showToast('Meeting recording has started.', 'info');
-    });
-
-    const unsubRecStopping = socketService.on('recording:stopping', (_payload) => {
-      setRecordingState((prev) => ({
-        ...prev,
-        status: 'stopping',
-      }));
-      showToast('Recording is stopping and finalizing...', 'info');
-    });
-
-    const unsubRecCompleted = socketService.on('recording:completed', (_payload) => {
-      setRecordingState((prev) => ({
-        ...prev,
-        status: 'completed',
-      }));
-      showToast('Meeting recording completed and saved.', 'success');
-    });
-
-    const unsubRecFailed = socketService.on('recording:failed', (payload) => {
-      setRecordingState((prev) => ({
-        ...prev,
-        status: 'failed',
-      }));
-      showToast(`Recording failed: ${payload?.error || 'Unknown error'}`, 'error');
-    });
-
     const offEnded = socketService.on('meeting:ended', (payload) => {
       livekitService.cleanup();
       setEndedSummary(payload?.summary || null);
@@ -588,10 +531,6 @@ export function MeetingRoomPage() {
       unsubMessage?.();
       unsubChatError?.();
       unsubMeetingError?.();
-      unsubRecStarted?.();
-      unsubRecStopping?.();
-      unsubRecCompleted?.();
-      unsubRecFailed?.();
       offEnded?.();
       offCancelled?.();
       livekitService.cleanup();
@@ -711,54 +650,6 @@ export function MeetingRoomPage() {
     showToast('Participant removal requires host authorization.', 'info');
   };
 
-  const handleToggleRecording = () => {
-    if (recordingState.status === 'recording' || recordingState.status === 'starting') {
-      setShowStopRecordConfirm(true);
-    } else {
-      setShowStartRecordConfirm(true);
-    }
-  };
-
-  const handleStartRecordingConfirm = async () => {
-    setSubmittingRecordAction(true);
-    try {
-      setRecordingState({
-        status: 'starting',
-        recordingId: null,
-        startedAt: new Date().toISOString(),
-      });
-      const rec = await recordingService.startRecording(meetingId, 'grid');
-      if (rec) {
-        setRecordingState({
-          status: rec.status,
-          recordingId: rec.recordingId,
-          startedAt: rec.startedAt,
-        });
-      }
-      setShowStartRecordConfirm(false);
-      showToast('Recording initiated.', 'success');
-    } catch (err) {
-      setRecordingState({ status: 'idle', recordingId: null, startedAt: null });
-      showToast(err.message || 'Failed to start recording.', 'error');
-    } finally {
-      setSubmittingRecordAction(false);
-    }
-  };
-
-  const handleStopRecordingConfirm = async () => {
-    setSubmittingRecordAction(true);
-    try {
-      setRecordingState((prev) => ({ ...prev, status: 'stopping' }));
-      await recordingService.stopRecording(meetingId, recordingState.recordingId);
-      setShowStopRecordConfirm(false);
-      showToast('Stop recording requested.', 'info');
-    } catch (err) {
-      showToast(err.message || 'Failed to stop recording.', 'error');
-    } finally {
-      setSubmittingRecordAction(false);
-    }
-  };
-
   const handleUpdateRoomSetting = async (key, value) => {
     if (key === 'isLocked') {
       setIsLockedLocal(value);
@@ -802,7 +693,7 @@ export function MeetingRoomPage() {
       setExitState('left');
       showToast('You left the meeting.', 'info');
     } catch (err) {
-      showToast(err.message || 'Unable to record meeting leave.', 'error');
+      showToast(err.message || 'Unable to update meeting leave status.', 'error');
     } finally {
       setSubmittingLeaveOrEnd(false);
     }
@@ -916,7 +807,7 @@ export function MeetingRoomPage() {
           </h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginBottom: 24 }}>
             {meetingTitle} ({meetingId}) · Session timer {formatElapsedTimer(elapsedSeconds)}
-            {endedSummary && ` · ${endedSummary.totalParticipants} recorded participant(s)`}
+            {endedSummary && ` · ${endedSummary.totalParticipants} total participant(s)`}
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
             {exitState === 'left' && meeting?.status !== 'ended' && (
@@ -964,32 +855,6 @@ export function MeetingRoomPage() {
         </div>
 
         <div className="ms-room-header__right">
-          {recordingState.status === 'recording' && (
-            <div className="ms-rec-badge" title="Recording is active">
-              <span className="ms-rec-dot" />
-              <span>REC {formatElapsedTimer(recordingElapsedSeconds)}</span>
-            </div>
-          )}
-          {recordingState.status === 'starting' && (
-            <div
-              className="ms-rec-badge"
-              style={{ background: '#78350f', borderColor: '#f59e0b', color: '#fde68a' }}
-              title="Recording is starting..."
-            >
-              <Loader2 size={12} className="ms-spin" />
-              <span>Starting REC...</span>
-            </div>
-          )}
-          {recordingState.status === 'stopping' && (
-            <div
-              className="ms-rec-badge"
-              style={{ background: '#78350f', borderColor: '#f59e0b', color: '#fde68a' }}
-              title="Recording is saving..."
-            >
-              <Loader2 size={12} className="ms-spin" />
-              <span>Saving REC...</span>
-            </div>
-          )}
           <Badge variant={isCurrentUserHost ? 'primary' : 'neutral'}>
             <ShieldCheck size={12} /> {isCurrentUserHost ? 'Host' : 'Participant'}
           </Badge>
@@ -1002,33 +867,6 @@ export function MeetingRoomPage() {
 
       <div className="ms-room-workspace">
         <section className="ms-room-stage" aria-label="Video stage">
-          {/* Recording Consent & Progress Banner */}
-          {(recordingState.status === 'recording' || recordingState.status === 'starting') && (
-            <div className="ms-recording-banner">
-              <div className="ms-recording-banner__content">
-                <span className="ms-rec-dot" />
-                <div className="ms-recording-banner__text">
-                  <strong style={{ fontSize: 13.5, color: '#fecaca' }}>
-                    Recording is in progress
-                  </strong>
-                  <span style={{ fontSize: 12, color: '#fca5a5' }}>
-                    This meeting is being recorded by the host. All participant audio, video, and screen shares are being saved.
-                  </span>
-                </div>
-              </div>
-              {isCurrentUserHost && (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => setShowStopRecordConfirm(true)}
-                  disabled={recordingState.status === 'stopping'}
-                  title="Stop recording"
-                >
-                  Stop Recording
-                </Button>
-              )}
-            </div>
-          )}
           {isScreenSharing && (
             <div className="ms-screenshare-banner">
               <div className="ms-screenshare-stage-preview">
@@ -1150,14 +988,6 @@ export function MeetingRoomPage() {
         participantCount={allDisplayParticipants.length}
         unreadCount={unreadCount}
         isHost={isCurrentUserHost}
-        isRecording={
-          recordingState.status === 'recording' ||
-          recordingState.status === 'starting' ||
-          recordingState.status === 'stopping'
-        }
-        recordingStatus={recordingState.status}
-        onToggleRecording={handleToggleRecording}
-        onOpenRecordings={() => setShowRecordingsModal(true)}
         onToggleMute={handleToggleMute}
         onToggleCamera={handleToggleCamera}
         onToggleScreenShare={handleToggleScreenShare}
@@ -1168,86 +998,6 @@ export function MeetingRoomPage() {
         onLeaveMeeting={handleLeave}
         onRequestEndMeeting={() => setShowEndConfirm(true)}
       />
-
-      {/* Meeting Recordings Modal */}
-      <RecordingsModal
-        isOpen={showRecordingsModal}
-        onClose={() => setShowRecordingsModal(false)}
-        meetingId={meetingId}
-        meetingTitle={meetingTitle}
-      />
-
-      {/* Start Recording Notice & Confirmation Modal */}
-      <Modal
-        isOpen={showStartRecordConfirm}
-        onClose={() => setShowStartRecordConfirm(false)}
-        title="Start recording this meeting?"
-        footer={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => setShowStartRecordConfirm(false)}
-              disabled={submittingRecordAction}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleStartRecordingConfirm}
-              loading={submittingRecordAction}
-            >
-              Start Recording
-            </Button>
-          </>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: 0 }}>
-            By starting the recording, LiveKit Egress will capture the meeting stage layout including all participant video streams, microphone audio, and shared screens into an MP4 file.
-          </p>
-          <div
-            style={{
-              padding: 10,
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid #ef4444',
-              borderRadius: 8,
-              fontSize: 12.5,
-              color: '#fca5a5',
-            }}
-          >
-            <strong>Participant Consent Notice:</strong> All attendees in this meeting room will be notified in real time that recording has started.
-          </div>
-        </div>
-      </Modal>
-
-      {/* Stop Recording Confirmation Modal */}
-      <Modal
-        isOpen={showStopRecordConfirm}
-        onClose={() => setShowStopRecordConfirm(false)}
-        title="Stop recording?"
-        footer={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => setShowStopRecordConfirm(false)}
-              disabled={submittingRecordAction}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleStopRecordingConfirm}
-              loading={submittingRecordAction}
-            >
-              Stop & Save
-            </Button>
-          </>
-        }
-      >
-        <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: 0 }}>
-          Are you sure you want to stop recording? LiveKit Egress will finalize the MP4 file and make it available in the meeting recordings history.
-        </p>
-      </Modal>
 
       <MeetingInfoModal
         isOpen={showInfoModal}
