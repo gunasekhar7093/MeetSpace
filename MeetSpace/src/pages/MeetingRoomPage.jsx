@@ -79,12 +79,30 @@ function getParticipantColor(name = '') {
 }
 
 function getVideoGridLayoutClass(participantCount) {
-  if (participantCount <= 1) return 'ms-video-grid--count-1';
-  if (participantCount === 2) return 'ms-video-grid--count-2';
-  if (participantCount <= 4) return 'ms-video-grid--count-3-4';
-  if (participantCount <= 6) return 'ms-video-grid--count-5-6';
-  if (participantCount <= 9) return 'ms-video-grid--count-7-9';
-  return 'ms-video-grid--count-10-plus';
+  const classes = [];
+  if (participantCount <= 1) {
+    classes.push('ms-video-grid--count-1');
+  } else if (participantCount === 2) {
+    classes.push('ms-video-grid--count-2');
+  } else if (participantCount === 3) {
+    classes.push('ms-video-grid--count-3');
+  } else if (participantCount === 4) {
+    classes.push('ms-video-grid--count-4');
+  } else {
+    classes.push('ms-video-grid--three-col');
+    classes.push(`ms-video-grid--rem-${participantCount % 3}`);
+    if (participantCount <= 6) {
+      classes.push('ms-video-grid--rows-2');
+    } else if (participantCount <= 9) {
+      classes.push('ms-video-grid--rows-3');
+    } else {
+      classes.push('ms-video-grid--rows-4-plus');
+    }
+    if (participantCount % 2 === 1) {
+      classes.push('ms-video-grid--odd');
+    }
+  }
+  return classes.join(' ');
 }
 
 export function MeetingRoomPage() {
@@ -411,6 +429,18 @@ export function MeetingRoomPage() {
     [selfParticipant, otherParticipants]
   );
 
+  const orderedDisplayParticipants = useMemo(() => {
+    if (!pinnedId) return allDisplayParticipants;
+    const pinnedParticipant = allDisplayParticipants.find(
+      (p) => String(p.id) === String(pinnedId)
+    );
+    if (!pinnedParticipant) return allDisplayParticipants;
+    return [
+      pinnedParticipant,
+      ...allDisplayParticipants.filter((p) => String(p.id) !== String(pinnedId)),
+    ];
+  }, [allDisplayParticipants, pinnedId]);
+
   // Waiting room Socket.IO lifecycle (before LiveKit admission)
   useEffect(() => {
     if (!meetingId || loadingRoom || roomError || exitState || participantStatus !== 'waiting') {
@@ -639,6 +669,11 @@ export function MeetingRoomPage() {
         if (selfPart && typeof selfPart.isHandRaised === 'boolean') {
           setIsHandRaised(selfPart.isHandRaised);
         }
+        const activeIds = new Set(payload.participants.map((p) => String(p.id)));
+        const selfId = String(user?.id || 'self');
+        setPinnedId((prev) =>
+          prev && String(prev) !== selfId && !activeIds.has(String(prev)) ? null : prev
+        );
       }
     });
 
@@ -662,6 +697,7 @@ export function MeetingRoomPage() {
           delete next[leftId];
           return next;
         });
+        setPinnedId((prev) => (prev && String(prev) === leftId ? null : prev));
         const name = payload.user?.name || 'A participant';
         showToast(`${name} left the meeting.`, 'info');
       }
@@ -1429,8 +1465,8 @@ export function MeetingRoomPage() {
             </div>
           )}
 
-          <div className={`ms-video-grid ${getVideoGridLayoutClass(allDisplayParticipants.length)}`}>
-            {allDisplayParticipants.map((participant) => (
+          <div className={`ms-video-grid ${getVideoGridLayoutClass(orderedDisplayParticipants.length)}`}>
+            {orderedDisplayParticipants.map((participant) => (
               <VideoTile
                 key={participant.id}
                 participant={participant}

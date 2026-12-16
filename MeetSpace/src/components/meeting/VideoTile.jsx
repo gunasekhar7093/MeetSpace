@@ -117,7 +117,7 @@ export function VideoTile({
         {onTogglePin && (
           <button
             type="button"
-            className="ms-tile-pill"
+            className={`ms-tile-pill ${isPinned ? 'ms-tile-pill--pinned' : ''}`}
             onClick={() => onTogglePin(participant.id)}
             style={{ border: 'none' }}
             title={isPinned ? 'Unpin participant' : 'Pin participant'}
