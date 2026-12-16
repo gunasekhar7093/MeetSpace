@@ -2,10 +2,6 @@ import { useEffect, useState } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
   Video,
-  LayoutDashboard,
-  PlusCircle,
-  LogIn,
-  History,
   Settings,
   LogOut,
   Menu,
@@ -14,13 +10,6 @@ import {
 import { Avatar } from '../components/common/Avatar';
 import { useAuth, useToast } from '../hooks/useAppContext';
 import './layouts.css';
-
-const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/create-meeting', label: 'Create Meeting', icon: PlusCircle },
-  { to: '/join-meeting', label: 'Join Meeting', icon: LogIn },
-  { to: '/history', label: 'History', icon: History },
-];
 
 export function DashboardLayout({ children }) {
   const { user, isAuthenticated, logout } = useAuth();
@@ -58,43 +47,36 @@ export function DashboardLayout({ children }) {
             </span>
             <span>MeetSpace</span>
           </Link>
-
-          <nav className="ms-nav" aria-label="Main navigation">
-            {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                className={({ isActive }) =>
-                  `ms-nav__link ${isActive ? 'ms-nav__link--active' : ''}`
-                }
-              >
-                <Icon size={16} />
-                <span>{label}</span>
-              </NavLink>
-            ))}
-          </nav>
         </div>
 
         <div className="ms-topbar__right">
           <span className="ms-topbar__clock">{formattedClock}</span>
 
-          <Link
+          <NavLink
             to="/settings"
-            className="ms-icon-link"
+            className={({ isActive }) =>
+              `ms-icon-link ${isActive ? 'ms-icon-link--active' : ''}`
+            }
             title="Settings"
             aria-label="Settings"
           >
             <Settings size={18} />
-          </Link>
+          </NavLink>
 
-          <Link to="/profile" className="ms-user-pill" title="View profile">
+          <NavLink
+            to="/profile"
+            className={({ isActive }) =>
+              `ms-user-pill ${isActive ? 'ms-user-pill--active' : ''}`
+            }
+            title="View profile"
+          >
             <Avatar
               name={user?.fullName || user?.name || 'User'}
               color={user?.avatarColor || '#1a73e8'}
               size="sm"
             />
             <span>{(user?.fullName || user?.name || 'User').split(' ')[0]}</span>
-          </Link>
+          </NavLink>
 
           {isAuthenticated ? (
             <button
@@ -124,19 +106,6 @@ export function DashboardLayout({ children }) {
       </header>
 
       <div className={`ms-mobile-drawer ${mobileOpen ? 'ms-mobile-drawer--open' : ''}`}>
-        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            onClick={() => setMobileOpen(false)}
-            className={({ isActive }) =>
-              `ms-nav__link ${isActive ? 'ms-nav__link--active' : ''}`
-            }
-          >
-            <Icon size={16} />
-            <span>{label}</span>
-          </NavLink>
-        ))}
         <NavLink
           to="/profile"
           onClick={() => setMobileOpen(false)}

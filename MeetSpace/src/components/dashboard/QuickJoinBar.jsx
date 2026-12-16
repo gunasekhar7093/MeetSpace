@@ -4,13 +4,11 @@ import { Keyboard, ArrowRight } from 'lucide-react';
 import { Input } from '../common/Input';
 import { Button } from '../common/Button';
 import { parseMeetingInput, validateMeetingInput } from '../../utils/validators';
-import { useToast } from '../../hooks/useAppContext';
 
 export function QuickJoinBar() {
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
-  const { showToast } = useToast();
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -21,8 +19,7 @@ export function QuickJoinBar() {
     }
 
     const meetingId = parseMeetingInput(value);
-    showToast(`Joining meeting ${meetingId}...`, 'info');
-    navigate(`/room/${meetingId}`, { state: { directJoin: true } });
+    navigate(`/join-meeting/${meetingId}`);
   };
 
   return (
@@ -30,7 +27,7 @@ export function QuickJoinBar() {
       <div style={{ flex: 1 }}>
         <Input
           name="quickJoinCode"
-          placeholder="Enter Meeting ID or link (e.g., des-4821-uxs)"
+          placeholder="Enter Meeting ID or link"
           value={value}
           onChange={(e) => {
             setValue(e.target.value);

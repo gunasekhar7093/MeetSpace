@@ -15,7 +15,6 @@ import { DashboardLayout } from '../layouts/DashboardLayout';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
 import { Modal } from '../components/common/Modal';
-import { Badge } from '../components/common/Badge';
 import { QuickJoinBar } from '../components/dashboard/QuickJoinBar';
 import { MeetingCard } from '../components/dashboard/MeetingCard';
 import { useAuth, useMeetings, useToast } from '../hooks/useAppContext';
@@ -84,36 +83,27 @@ export function DashboardPage() {
 
   return (
     <DashboardLayout>
-      <section className="ms-hero-card">
-        <div>
-          <Badge variant="primary" style={{ marginBottom: 12 }}>
-            MeetSpace Workspace
-          </Badge>
-          <h1>Video calls and team collaboration, simplified.</h1>
-          <p>
-            Welcome back, <strong>{user?.fullName || user?.name}</strong>. Launch an instant meeting,
-            schedule a session, or join using a Meeting ID or link.
-          </p>
-        </div>
-
+      <section className="ms-hero-card" aria-label="Meeting actions">
         <div className="ms-hero-actions">
           <Button
             variant="primary"
-            size="lg"
+            size="md"
+            style={{ height: 42 }}
             onClick={handleInstantMeeting}
             loading={creatingInstant}
           >
             <Video size={18} />
-            <span>Start Instant Meeting</span>
+            <span>Start Instant Meet</span>
           </Button>
 
           <Button
             variant="secondary"
-            size="lg"
+            size="md"
+            style={{ height: 42 }}
             onClick={() => navigate('/create-meeting')}
           >
             <Plus size={18} />
-            <span>Schedule / Create</span>
+            <span>Create Meet</span>
           </Button>
 
           <QuickJoinBar />
@@ -189,7 +179,7 @@ export function DashboardPage() {
             ) : (
               <Card>
                 <p style={{ color: 'var(--text-secondary)' }}>
-                  No {meetingFilter} meetings found. Click &ldquo;Schedule / Create&rdquo; or start an instant meeting.
+                  No {meetingFilter} meetings found. Click &ldquo;Create Meet&rdquo; or start an instant meeting.
                 </p>
               </Card>
             )}
