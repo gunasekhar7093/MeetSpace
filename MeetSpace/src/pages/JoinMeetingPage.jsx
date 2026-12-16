@@ -5,7 +5,6 @@ import {
   VideoOff,
   Mic,
   MicOff,
-  Link2,
   ArrowRight,
   CheckCircle2,
   AlertCircle,
@@ -83,7 +82,7 @@ async function acquireTrack(kind, deviceId) {
 
 export function JoinMeetingPage() {
   const { user } = useAuth();
-  const { upcomingMeetings, syncMeetingInList } = useMeetings();
+  const { syncMeetingInList } = useMeetings();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const { meetingId: paramMeetingId } = useParams();
@@ -104,30 +103,27 @@ export function JoinMeetingPage() {
     }
   }
   const parsedRouteId = decodedInviteParam ? parseMeetingInput(decodedInviteParam) : null;
+  const routeValidationError = !decodedInviteParam
+    ? 'No Meeting ID was provided. Open an invitation link or join from the Dashboard.'
+    : validateMeetingInput(decodedInviteParam);
 
   const [prevRouteInvite, setPrevRouteInvite] = useState(decodedInviteParam);
-  const [meetingInput, setMeetingInput] = useState(() => parsedRouteId || decodedInviteParam);
   const [displayName, setDisplayName] = useState(user?.fullName || '');
-  const [error, setError] = useState(() =>
-    decodedInviteParam ? validateMeetingInput(decodedInviteParam) : ''
-  );
   const [apiError, setApiError] = useState('');
   const [infoNotice, setInfoNotice] = useState('');
   const [previewInfo, setPreviewInfo] = useState(null);
-  const [checkingDetails, setCheckingDetails] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
 
   if (decodedInviteParam !== prevRouteInvite) {
     setPrevRouteInvite(decodedInviteParam);
-    setMeetingInput(parsedRouteId || decodedInviteParam);
-    setError(decodedInviteParam ? validateMeetingInput(decodedInviteParam) : '');
     setApiError('');
     setInfoNotice('');
     setPreviewInfo(null);
   }
 
-  const [micEnabled, setMicEnabled] = useState(mediaDevicesSupported);
-  const [cameraEnabled, setCameraEnabled] = useState(mediaDevicesSupported);
+  // Mic and camera start OFF by default; permissions are requested only when explicitly enabled
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
   const [hasLiveVideo, setHasLiveVideo] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [audioInputs, setAudioInputs] = useState([]);
@@ -145,7 +141,8 @@ export function JoinMeetingPage() {
   const audioTrackRef = useRef(null);
   const isMountedRef = useRef(true);
   const joiningRef = useRef(false);
-  const previewActiveRef = useRef(true);
+  const audioReqIdRef = useRef(0);
+  const videoReqIdRef = useRef(0);
 
   const syncVideoPreview = useCallback(() => {
     const videoEl = previewVideoRef.current;
@@ -160,7 +157,8 @@ export function JoinMeetingPage() {
   }, []);
 
   const stopAllPreviewTracks = useCallback(() => {
-    previewActiveRef.current = false;
+    audioReqIdRef.current += 1;
+    videoReqIdRef.current += 1;
     stopMediaTrack(videoTrackRef);
     stopMediaTrack(audioTrackRef);
     if (previewVideoRef.current) {
@@ -199,73 +197,16 @@ export function JoinMeetingPage() {
     }
   }, [enumerateSupported]);
 
-  // Initialize pre-join camera & microphone preview once on mount
+  // Listen for hardware device changes and clean up preview tracks on unmount without prompting for media
   useEffect(() => {
+    let active = true;
     isMountedRef.current = true;
-    previewActiveRef.current = true;
 
-    async function initPreview() {
-      if (!mediaDevicesSupported) return;
-      setCameraLoading(true);
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: true,
-        });
-        if (!isMountedRef.current || !previewActiveRef.current || joiningRef.current) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        videoTrackRef.current = stream.getVideoTracks()[0] || null;
-        audioTrackRef.current = stream.getAudioTracks()[0] || null;
-        setCameraEnabled(Boolean(videoTrackRef.current));
-        setMicEnabled(Boolean(audioTrackRef.current));
-        syncVideoPreview();
-        await refreshDevices();
-      } catch {
-        if (!isMountedRef.current || !previewActiveRef.current || joiningRef.current) return;
-        const notices = [];
-
-        try {
-          const vTrack = await acquireTrack('video', '');
-          if (!isMountedRef.current || !previewActiveRef.current || joiningRef.current) {
-            vTrack?.stop();
-            return;
-          }
-          videoTrackRef.current = vTrack || null;
-          setCameraEnabled(Boolean(vTrack));
-          syncVideoPreview();
-        } catch (vErr) {
-          setCameraEnabled(false);
-          setHasLiveVideo(false);
-          notices.push(classifyMediaError(vErr, 'camera'));
-        }
-
-        try {
-          const aTrack = await acquireTrack('audio', '');
-          if (!isMountedRef.current || !previewActiveRef.current || joiningRef.current) {
-            aTrack?.stop();
-            return;
-          }
-          audioTrackRef.current = aTrack || null;
-          setMicEnabled(Boolean(aTrack));
-        } catch (aErr) {
-          setMicEnabled(false);
-          notices.push(classifyMediaError(aErr, 'microphone'));
-        }
-
-        if (notices.length > 0 && isMountedRef.current) {
-          setMediaNotice(notices.join(' '));
-        }
-        await refreshDevices();
-      } finally {
-        if (isMountedRef.current) {
-          setCameraLoading(false);
-        }
+    Promise.resolve().then(() => {
+      if (active) {
+        refreshDevices();
       }
-    }
-
-    initPreview();
+    });
 
     const handleDeviceChange = () => {
       refreshDevices();
@@ -273,47 +214,12 @@ export function JoinMeetingPage() {
     navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
 
     return () => {
+      active = false;
       isMountedRef.current = false;
       navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       stopAllPreviewTracks();
     };
-  }, [mediaDevicesSupported, refreshDevices, stopAllPreviewTracks, syncVideoPreview]);
-
-  const handleLookupDetails = useCallback(async (rawValue) => {
-    const validationErr = validateMeetingInput(rawValue);
-    if (validationErr) {
-      setError(validationErr);
-      setPreviewInfo(null);
-      setInfoNotice('');
-      return;
-    }
-
-    const meetingId = parseMeetingInput(rawValue);
-    setCheckingDetails(true);
-    setApiError('');
-    setInfoNotice('');
-    try {
-      const meeting = await meetingService.getMeetingDetails(meetingId);
-      if (isMountedRef.current) {
-        setPreviewInfo(meeting);
-      }
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setPreviewInfo(null);
-      // 403 is expected if the user has not joined yet; let Join Meeting handle membership
-      if (err.status === 403) {
-        setInfoNotice(
-          `Meeting ${meetingId} is ready. Configure your devices and click Join Meeting to enter.`
-        );
-      } else {
-        setApiError(err.message || 'Unable to retrieve meeting details.');
-      }
-    } finally {
-      if (isMountedRef.current) {
-        setCheckingDetails(false);
-      }
-    }
-  }, []);
+  }, [refreshDevices, stopAllPreviewTracks]);
 
   // Fetch meeting info automatically when arriving with a valid invitation Meeting ID
   useEffect(() => {
@@ -349,6 +255,7 @@ export function JoinMeetingPage() {
 
   const handleToggleMic = async () => {
     if (micEnabled) {
+      audioReqIdRef.current += 1;
       stopMediaTrack(audioTrackRef);
       setMicEnabled(false);
       return;
@@ -359,17 +266,20 @@ export function JoinMeetingPage() {
       return;
     }
 
+    const reqId = ++audioReqIdRef.current;
     try {
       const track = await acquireTrack('audio', selectedMicId);
-      if (!isMountedRef.current || joiningRef.current) {
+      if (!isMountedRef.current || joiningRef.current || audioReqIdRef.current !== reqId) {
         track?.stop();
         return;
       }
+      stopMediaTrack(audioTrackRef);
       audioTrackRef.current = track || null;
       setMicEnabled(Boolean(track));
       setMediaNotice('');
       await refreshDevices();
     } catch (err) {
+      if (!isMountedRef.current || audioReqIdRef.current !== reqId) return;
       const msg = classifyMediaError(err, 'microphone');
       setMicEnabled(false);
       setMediaNotice(msg);
@@ -379,6 +289,7 @@ export function JoinMeetingPage() {
 
   const handleToggleCamera = async () => {
     if (cameraEnabled) {
+      videoReqIdRef.current += 1;
       stopMediaTrack(videoTrackRef);
       syncVideoPreview();
       setCameraEnabled(false);
@@ -390,26 +301,29 @@ export function JoinMeetingPage() {
       return;
     }
 
+    const reqId = ++videoReqIdRef.current;
     setCameraLoading(true);
     try {
       const track = await acquireTrack('video', selectedCameraId);
-      if (!isMountedRef.current || joiningRef.current) {
+      if (!isMountedRef.current || joiningRef.current || videoReqIdRef.current !== reqId) {
         track?.stop();
         return;
       }
+      stopMediaTrack(videoTrackRef);
       videoTrackRef.current = track || null;
       syncVideoPreview();
       setCameraEnabled(Boolean(track));
       setMediaNotice('');
       await refreshDevices();
     } catch (err) {
+      if (!isMountedRef.current || videoReqIdRef.current !== reqId) return;
       const msg = classifyMediaError(err, 'camera');
       setCameraEnabled(false);
       syncVideoPreview();
       setMediaNotice(msg);
       showToast(msg, 'error');
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && videoReqIdRef.current === reqId) {
         setCameraLoading(false);
       }
     }
@@ -419,16 +333,18 @@ export function JoinMeetingPage() {
     setSelectedMicId(nextDeviceId);
     if (!micEnabled || !mediaDevicesSupported) return;
 
+    const reqId = ++audioReqIdRef.current;
     stopMediaTrack(audioTrackRef);
     try {
       const track = await acquireTrack('audio', nextDeviceId);
-      if (!isMountedRef.current || joiningRef.current) {
+      if (!isMountedRef.current || joiningRef.current || audioReqIdRef.current !== reqId) {
         track?.stop();
         return;
       }
       audioTrackRef.current = track || null;
       setMediaNotice('');
     } catch (err) {
+      if (!isMountedRef.current || audioReqIdRef.current !== reqId) return;
       const msg = classifyMediaError(err, 'microphone');
       setMicEnabled(false);
       setMediaNotice(msg);
@@ -440,12 +356,13 @@ export function JoinMeetingPage() {
     setSelectedCameraId(nextDeviceId);
     if (!cameraEnabled || !mediaDevicesSupported) return;
 
+    const reqId = ++videoReqIdRef.current;
     stopMediaTrack(videoTrackRef);
     syncVideoPreview();
     setCameraLoading(true);
     try {
       const track = await acquireTrack('video', nextDeviceId);
-      if (!isMountedRef.current || joiningRef.current) {
+      if (!isMountedRef.current || joiningRef.current || videoReqIdRef.current !== reqId) {
         track?.stop();
         return;
       }
@@ -453,13 +370,14 @@ export function JoinMeetingPage() {
       syncVideoPreview();
       setMediaNotice('');
     } catch (err) {
+      if (!isMountedRef.current || videoReqIdRef.current !== reqId) return;
       const msg = classifyMediaError(err, 'camera');
       setCameraEnabled(false);
       syncVideoPreview();
       setMediaNotice(msg);
       showToast(msg, 'error');
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && videoReqIdRef.current === reqId) {
         setCameraLoading(false);
       }
     }
@@ -469,13 +387,11 @@ export function JoinMeetingPage() {
     e.preventDefault();
     if (joiningRef.current || isJoining) return;
 
-    const validationErr = validateMeetingInput(meetingInput);
-    if (validationErr) {
-      setError(validationErr);
+    if (routeValidationError || !parsedRouteId) {
       return;
     }
 
-    const meetingId = parseMeetingInput(meetingInput);
+    const meetingId = parsedRouteId;
     joiningRef.current = true;
     setIsJoining(true);
     setApiError('');
@@ -510,6 +426,7 @@ export function JoinMeetingPage() {
   };
 
   const showLiveVideo = cameraEnabled && hasLiveVideo;
+  const activeErrorMessage = apiError || routeValidationError;
 
   return (
     <DashboardLayout>
@@ -680,9 +597,12 @@ export function JoinMeetingPage() {
             style={{ display: 'flex', flexDirection: 'column', gap: 18 }}
             noValidate
           >
-            <h2 style={{ fontSize: 19 }}>Meeting Details</h2>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <h2 style={{ fontSize: 19 }}>Meeting Details</h2>
+              {parsedRouteId && <span className="ms-code-chip">{parsedRouteId}</span>}
+            </div>
 
-            {apiError && (
+            {activeErrorMessage && (
               <div
                 role="alert"
                 style={{
@@ -697,11 +617,11 @@ export function JoinMeetingPage() {
                 }}
               >
                 <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                <span>{apiError}</span>
+                <span>{activeErrorMessage}</span>
               </div>
             )}
 
-            {infoNotice && !apiError && !previewInfo && (
+            {infoNotice && !activeErrorMessage && !previewInfo && (
               <div
                 style={{
                   padding: '10px 14px',
@@ -719,22 +639,6 @@ export function JoinMeetingPage() {
                 <span>{infoNotice}</span>
               </div>
             )}
-
-            <Input
-              label="Meeting ID or Meeting Link"
-              name="meetingInput"
-              placeholder="e.g., abc-defg-hij or http://localhost:5173/room/abc-defg-hij"
-              value={meetingInput}
-              onChange={(e) => {
-                setMeetingInput(e.target.value);
-                if (error) setError('');
-                if (apiError) setApiError('');
-                if (infoNotice) setInfoNotice('');
-                setPreviewInfo(null);
-              }}
-              error={error}
-              leftIcon={<Link2 size={16} />}
-            />
 
             <Input
               label="Display Name in Meeting"
@@ -770,61 +674,17 @@ export function JoinMeetingPage() {
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 10 }}>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => handleLookupDetails(meetingInput)}
-                loading={checkingDetails}
-                disabled={isJoining}
-              >
-                Check Info
-              </Button>
-              <Button type="submit" size="lg" fullWidth loading={isJoining} disabled={isJoining}>
-                <span>Join Meeting</span>
-                <ArrowRight size={17} />
-              </Button>
-            </div>
+            <Button
+              type="submit"
+              size="lg"
+              fullWidth
+              loading={isJoining}
+              disabled={!parsedRouteId || isJoining}
+            >
+              <span>Join Meeting</span>
+              <ArrowRight size={17} />
+            </Button>
           </form>
-
-          {upcomingMeetings.length > 0 && (
-            <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border-color)' }}>
-              <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 10 }}>
-                Quick Fill from Your Upcoming / Active Meetings:
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {upcomingMeetings.slice(0, 3).map((m) => (
-                  <button
-                    key={m._id || m.meetingId}
-                    type="button"
-                    onClick={() => {
-                      setMeetingInput(m.meetingId);
-                      setError('');
-                      setApiError('');
-                      setInfoNotice('');
-                      setPreviewInfo(m);
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--border-color)',
-                      background: 'var(--bg-app)',
-                      textAlign: 'left',
-                      fontSize: 13,
-                    }}
-                  >
-                    <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                      {m.title}
-                    </span>
-                    <span className="ms-code-chip">{m.meetingId}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </Card>
       </div>
     </DashboardLayout>
