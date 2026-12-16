@@ -5,8 +5,6 @@ import {
   Plus,
   Calendar,
   History,
-  Settings,
-  User,
   Copy,
   ArrowRight,
   Clock,
@@ -33,7 +31,6 @@ export function DashboardPage() {
   const { user } = useAuth();
   const {
     meetings,
-    upcomingMeetings,
     recentHistory,
     loadingMeetings,
     meetingsError,
@@ -57,8 +54,6 @@ export function DashboardPage() {
     if (meetingFilter === 'joined') return !isHost;
     return m.status === 'scheduled' || m.status === 'active';
   });
-
-  const activeCount = meetings.filter((m) => m.status === 'active').length;
 
   const handleInstantMeeting = async () => {
     setCreatingInstant(true);
@@ -89,97 +84,39 @@ export function DashboardPage() {
 
   return (
     <DashboardLayout>
-      <section className="ms-hero-grid">
-        <div className="ms-hero-card">
-          <div>
-            <Badge variant="primary" style={{ marginBottom: 12 }}>
-              MeetSpace Workspace
-            </Badge>
-            <h1>Video calls and team collaboration, simplified.</h1>
-            <p>
-              Welcome back, <strong>{user?.fullName || user?.name}</strong>. Launch an instant meeting,
-              schedule a session, or join using a Meeting ID or link.
-            </p>
-          </div>
-
-          <div className="ms-hero-actions">
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={handleInstantMeeting}
-              loading={creatingInstant}
-            >
-              <Video size={18} />
-              <span>Start Instant Meeting</span>
-            </Button>
-
-            <Button
-              variant="secondary"
-              size="lg"
-              onClick={() => navigate('/create-meeting')}
-            >
-              <Plus size={18} />
-              <span>Schedule / Create</span>
-            </Button>
-
-            <QuickJoinBar />
-          </div>
+      <section className="ms-hero-card">
+        <div>
+          <Badge variant="primary" style={{ marginBottom: 12 }}>
+            MeetSpace Workspace
+          </Badge>
+          <h1>Video calls and team collaboration, simplified.</h1>
+          <p>
+            Welcome back, <strong>{user?.fullName || user?.name}</strong>. Launch an instant meeting,
+            schedule a session, or join using a Meeting ID or link.
+          </p>
         </div>
 
-        <div className="ms-stats-card">
-          <div className="ms-stat-box">
-            <span className="ms-stat-box__label">Upcoming &amp; Scheduled</span>
-            <span className="ms-stat-box__value">{upcomingMeetings.length}</span>
-            <Link to="/create-meeting" style={{ fontSize: 13, fontWeight: 500 }}>
-              Schedule new →
-            </Link>
-          </div>
+        <div className="ms-hero-actions">
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={handleInstantMeeting}
+            loading={creatingInstant}
+          >
+            <Video size={18} />
+            <span>Start Instant Meeting</span>
+          </Button>
 
-          <div className="ms-stat-box">
-            <span className="ms-stat-box__label">Active Live Rooms</span>
-            <span className="ms-stat-box__value">{activeCount}</span>
-            <Link to="/join-meeting" style={{ fontSize: 13, fontWeight: 500 }}>
-              Join a room →
-            </Link>
-          </div>
+          <Button
+            variant="secondary"
+            size="lg"
+            onClick={() => navigate('/create-meeting')}
+          >
+            <Plus size={18} />
+            <span>Schedule / Create</span>
+          </Button>
 
-          <div className="ms-stat-box">
-            <span className="ms-stat-box__label">Past Sessions</span>
-            <span className="ms-stat-box__value">{recentHistory.length}</span>
-            <Link to="/history" style={{ fontSize: 13, fontWeight: 500 }}>
-              View history →
-            </Link>
-          </div>
-
-          <div className="ms-stat-box">
-            <span className="ms-stat-box__label">Account &amp; Devices</span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <Link
-                to="/profile"
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 500,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <User size={14} /> Profile
-              </Link>
-              <Link
-                to="/settings"
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 500,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <Settings size={14} /> Audio &amp; Video Settings
-              </Link>
-            </div>
-          </div>
+          <QuickJoinBar />
         </div>
       </section>
 
