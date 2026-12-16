@@ -22,7 +22,7 @@ export function QuickJoinBar() {
 
     const meetingId = parseMeetingInput(value);
     showToast(`Joining meeting ${meetingId}...`, 'info');
-    navigate(`/room/${meetingId}`);
+    navigate(`/room/${meetingId}`, { state: { directJoin: true } });
   };
 
   return (

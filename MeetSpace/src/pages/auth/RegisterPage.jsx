@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { User, Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import { AuthLayout } from '../../layouts/AuthLayout';
 import { Input } from '../../components/common/Input';
@@ -16,6 +16,7 @@ export function RegisterPage() {
   const { register } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [form, setForm] = useState({
     fullName: '',
@@ -69,7 +70,11 @@ export function RegisterPage() {
         password: form.password,
       });
       showToast('Account created! Welcome to MeetSpace.', 'success');
-      navigate('/dashboard', { replace: true });
+      const from = location.state?.from;
+      const destination = from?.pathname
+        ? `${from.pathname}${from.search || ''}`
+        : '/dashboard';
+      navigate(destination, { replace: true });
     } catch (err) {
       if (Array.isArray(err.errors)) {
         const fieldErrors = {};
@@ -180,7 +185,7 @@ export function RegisterPage() {
 
       <div className="ms-auth-footer">
         Already have an account?{' '}
-        <Link to="/login" style={{ fontWeight: 600 }}>
+        <Link to="/login" state={location.state} style={{ fontWeight: 600 }}>
           Sign in
         </Link>
       </div>

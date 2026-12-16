@@ -10,6 +10,8 @@ class SocketService {
   constructor() {
     this.socket = null;
     this.currentMeetingId = null;
+    this.currentMediaState = null;
+    this.pendingJoinHandler = null;
   }
 
   getSocket() {
@@ -70,9 +72,14 @@ class SocketService {
     });
 
     this.socket.on('connect', () => {
-      // Re-join meeting room automatically on reconnect
+      // Initial join emits with explicit mediaState via pendingJoinHandler
+      if (this.pendingJoinHandler) return;
+      // Re-join meeting room automatically on reconnect with last known media state
       if (this.currentMeetingId) {
-        this.socket.emit('meeting:join', { meetingId: this.currentMeetingId });
+        this.socket.emit('meeting:join', {
+          meetingId: this.currentMeetingId,
+          mediaState: this.currentMediaState || {},
+        });
       }
     });
 
@@ -81,7 +88,8 @@ class SocketService {
 
   joinMeeting(meetingId, mediaStateOrAck, onAck) {
     if (!meetingId) return;
-    this.currentMeetingId = meetingId.trim().toLowerCase();
+    const normalizedId = meetingId.trim().toLowerCase();
+    this.currentMeetingId = normalizedId;
 
     let mediaState = {};
     let callback = onAck;
@@ -91,18 +99,34 @@ class SocketService {
       mediaState = mediaStateOrAck;
     }
 
+    this.currentMediaState = { ...mediaState };
+
     if (!this.socket) {
       this.connect();
     }
 
-    const payload = { meetingId: this.currentMeetingId, mediaState };
+    if (this.pendingJoinHandler) {
+      this.socket.off('connect', this.pendingJoinHandler);
+      this.pendingJoinHandler = null;
+    }
+
+    const payload = {
+      meetingId: normalizedId,
+      mediaState: this.currentMediaState,
+    };
 
     if (this.socket.connected) {
       this.socket.emit('meeting:join', payload, callback);
     } else {
-      this.socket.once('connect', () => {
-        this.socket.emit('meeting:join', payload, callback);
-      });
+      const handlePendingJoin = () => {
+        if (this.pendingJoinHandler === handlePendingJoin) {
+          this.pendingJoinHandler = null;
+        }
+        if (this.currentMeetingId !== normalizedId) return;
+        this.socket?.emit('meeting:join', payload, callback);
+      };
+      this.pendingJoinHandler = handlePendingJoin;
+      this.socket.once('connect', handlePendingJoin);
     }
   }
 
@@ -118,7 +142,15 @@ class SocketService {
     if (this.socket && this.socket.connected && targetId) {
       this.socket.emit('meeting:leave', { meetingId: targetId }, onAck);
     }
-    this.currentMeetingId = null;
+
+    if (!targetId || this.currentMeetingId === targetId) {
+      if (this.pendingJoinHandler && this.socket) {
+        this.socket.off('connect', this.pendingJoinHandler);
+      }
+      this.pendingJoinHandler = null;
+      this.currentMeetingId = null;
+      this.currentMediaState = null;
+    }
   }
 
   sendMessage(meetingId, text, onAck) {
@@ -172,11 +204,23 @@ class SocketService {
   }
 
   sendMediaState(meetingId, { isMuted, isCameraOn }, onAck) {
-    if (!this.socket || !this.socket.connected) return;
+    const targetId = String(meetingId || '').trim().toLowerCase();
+    if (
+      targetId &&
+      this.currentMeetingId === targetId &&
+      (typeof isMuted === 'boolean' || typeof isCameraOn === 'boolean')
+    ) {
+      this.currentMediaState = {
+        ...(this.currentMediaState || {}),
+        ...(typeof isMuted === 'boolean' ? { isMuted } : {}),
+        ...(typeof isCameraOn === 'boolean' ? { isCameraOn } : {}),
+      };
+    }
+    if (!this.socket || !this.socket.connected || !targetId) return;
     this.socket.emit(
       'participant:media-state',
       {
-        meetingId: meetingId.trim().toLowerCase(),
+        meetingId: targetId,
         isMuted,
         isCameraOn,
       },
@@ -185,7 +229,14 @@ class SocketService {
   }
 
   sendHandState(meetingId, isHandRaised, onAck) {
-    if (!this.socket || !this.socket.connected) {
+    const targetId = String(meetingId || '').trim().toLowerCase();
+    if (targetId && this.currentMeetingId === targetId && this.currentMediaState) {
+      this.currentMediaState = {
+        ...this.currentMediaState,
+        isHandRaised: Boolean(isHandRaised),
+      };
+    }
+    if (!this.socket || !this.socket.connected || !targetId) {
       if (typeof onAck === 'function') {
         onAck({ success: false, message: 'Real-time connection is not active.' });
       }
@@ -194,7 +245,7 @@ class SocketService {
     this.socket.emit(
       'participant:hand-state',
       {
-        meetingId: meetingId.trim().toLowerCase(),
+        meetingId: targetId,
         isHandRaised: Boolean(isHandRaised),
       },
       onAck
@@ -251,6 +302,8 @@ class SocketService {
         });
       }
       this.currentMeetingId = null;
+      this.currentMediaState = null;
+      this.pendingJoinHandler = null;
       this.socket.removeAllListeners();
       this.socket.disconnect();
       this.socket = null;

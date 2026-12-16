@@ -27,6 +27,12 @@ import { livekitService } from '../services/livekitService';
 import apiClient from '../services/apiClient';
 import { formatElapsedTimer } from '../utils/formatters';
 import { buildMeetingLink, copyTextToClipboard } from '../utils/meetingHelpers';
+import {
+  clearActiveRoomSession,
+  getActiveRoomSession,
+  hasActiveRoomSession,
+  saveActiveRoomSession,
+} from '../utils/roomSession';
 import '../components/meeting/meeting.css';
 
 function formatChatTime(isoOrStr) {
@@ -87,25 +93,45 @@ export function MeetingRoomPage() {
   const { syncMeetingInList, fetchDashboardMeetings } = useMeetings();
   const { showToast } = useToast();
 
+  const persistedRoomSession = getActiveRoomSession(meetingId);
+  const resolvedInitialMicOn =
+    location.state?.initialMicOn ?? persistedRoomSession?.initialMicOn ?? true;
+  const resolvedInitialCameraOn =
+    location.state?.initialCameraOn ?? persistedRoomSession?.initialCameraOn ?? true;
+  const resolvedMicId =
+    location.state?.selectedMicId ?? persistedRoomSession?.selectedMicId ?? undefined;
+  const resolvedCameraId =
+    location.state?.selectedCameraId ?? persistedRoomSession?.selectedCameraId ?? undefined;
+  const resolvedDisplayName =
+    location.state?.displayName ?? persistedRoomSession?.displayName ?? undefined;
+
   const [meeting, setMeeting] = useState(location.state?.preloadedMeeting || null);
-  const [loadingRoom, setLoadingRoom] = useState(true);
+  const [loadingRoom, setLoadingRoom] = useState(!location.state?.preloadedMeeting);
   const [roomError, setRoomError] = useState('');
 
-  const [isMuted, setIsMuted] = useState(
-    location.state?.initialMicOn === false
-  );
-  const [isCameraOn, setIsCameraOn] = useState(
-    location.state?.initialCameraOn ?? true
-  );
+  const [isMuted, setIsMuted] = useState(resolvedInitialMicOn === false);
+  const [isCameraOn, setIsCameraOn] = useState(resolvedInitialCameraOn);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [activeScreenSharerId, setActiveScreenSharerId] = useState(null);
   const [isHandRaised, setIsHandRaised] = useState(false);
 
   const initialMediaRef = useRef({
-    isMuted: location.state?.initialMicOn === false,
-    isCameraOn: location.state?.initialCameraOn ?? true,
+    isMuted: resolvedInitialMicOn === false,
+    isCameraOn: resolvedInitialCameraOn,
     isHandRaised: false,
+    audioDeviceId: resolvedMicId,
+    videoDeviceId: resolvedCameraId,
   });
+  const [customDisplayName] = useState(resolvedDisplayName);
+
+  const preloadedMeetingRef = useRef(location.state?.preloadedMeeting || null);
+  const wasActiveRefreshRef = useRef(
+    Boolean(
+      !location.state?.directJoin &&
+        !location.state?.preloadedMeeting &&
+        hasActiveRoomSession(meetingId)
+    )
+  );
 
   // Real-time participant presence and chat messages via Socket.IO
   const [realParticipants, setRealParticipants] = useState([]);
@@ -167,11 +193,40 @@ export function MeetingRoomPage() {
         return;
       }
 
+      if (preloadedMeetingRef.current) {
+        if (active) {
+          setMeeting(preloadedMeetingRef.current);
+          setRoomError('');
+          setLoadingRoom(false);
+        }
+        return;
+      }
+
       try {
-        const joinData = await meetingService.joinMeeting(meetingId);
-        let loadedMeeting = joinData?.meeting || null;
-        if (!loadedMeeting) {
+        let loadedMeeting = null;
+        if (wasActiveRefreshRef.current) {
           loadedMeeting = await meetingService.getMeetingDetails(meetingId);
+          if (
+            !loadedMeeting ||
+            loadedMeeting.status === 'ended' ||
+            loadedMeeting.status === 'cancelled'
+          ) {
+            clearActiveRoomSession(meetingId);
+            if (active) {
+              setRoomError(
+                loadedMeeting?.status === 'cancelled'
+                  ? 'This meeting was cancelled by the host.'
+                  : 'This meeting has already ended.'
+              );
+            }
+            return;
+          }
+        } else {
+          const joinData = await meetingService.joinMeeting(meetingId);
+          loadedMeeting = joinData?.meeting || null;
+          if (!loadedMeeting) {
+            loadedMeeting = await meetingService.getMeetingDetails(meetingId);
+          }
         }
         if (active) {
           setMeeting(loadedMeeting);
@@ -179,6 +234,7 @@ export function MeetingRoomPage() {
           syncMeetingInList(loadedMeeting);
         }
       } catch (err) {
+        clearActiveRoomSession(meetingId);
         if (active) {
           setRoomError(err.message || 'Unable to enter this meeting room.');
         }
@@ -196,6 +252,35 @@ export function MeetingRoomPage() {
   }, [meetingId, syncMeetingInList]);
 
   useEffect(() => {
+    if (!meetingId || roomError || exitState === 'ended') return undefined;
+
+    saveActiveRoomSession(meetingId, {
+      initialMicOn: !initialMediaRef.current.isMuted,
+      initialCameraOn: initialMediaRef.current.isCameraOn,
+      selectedMicId: initialMediaRef.current.audioDeviceId,
+      selectedCameraId: initialMediaRef.current.videoDeviceId,
+      displayName: customDisplayName,
+    });
+
+    if (location.state) {
+      navigate(location.pathname + location.search, { replace: true, state: null });
+    }
+
+    return () => {
+      clearActiveRoomSession(meetingId);
+    };
+  }, [
+    meetingId,
+    roomError,
+    exitState,
+    customDisplayName,
+    location.pathname,
+    location.search,
+    location.state,
+    navigate,
+  ]);
+
+  useEffect(() => {
     if (loadingRoom || roomError || exitState) return undefined;
     const timer = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
@@ -208,7 +293,7 @@ export function MeetingRoomPage() {
     user?.id && hostId && String(hostId) === String(user.id)
   );
   const displayName =
-    location.state?.displayName || user?.fullName || user?.name || 'Participant';
+    customDisplayName || user?.fullName || user?.name || 'Participant';
   const meetingTitle = meeting?.title || 'MeetSpace Collaboration Room';
   const hostName = meeting?.host?.name || 'Host';
 
@@ -332,11 +417,16 @@ export function MeetingRoomPage() {
         const tokenRes = await apiClient.post('/livekit/token', { meetingId });
         if (!isSubscribed) return;
         const { token, url } = tokenRes.data;
-        await livekitService.connect(url, token);
+        await livekitService.connect(url, token, {
+          audioDeviceId: initialMediaRef.current.audioDeviceId,
+          videoDeviceId: initialMediaRef.current.videoDeviceId,
+        });
         if (!isSubscribed) return;
         await livekitService.startLocalMedia({
           audio: !initialMediaRef.current.isMuted,
           video: initialMediaRef.current.isCameraOn,
+          audioDeviceId: initialMediaRef.current.audioDeviceId,
+          videoDeviceId: initialMediaRef.current.videoDeviceId,
         });
       } catch (lkErr) {
         console.warn('[LiveKit SFU] Connection error:', lkErr);
@@ -352,7 +442,11 @@ export function MeetingRoomPage() {
     socketService.connect();
     socketService.joinMeeting(
       meetingId,
-      initialMediaRef.current,
+      {
+        isMuted: initialMediaRef.current.isMuted,
+        isCameraOn: initialMediaRef.current.isCameraOn,
+        isHandRaised: initialMediaRef.current.isHandRaised,
+      },
       (ack) => {
         if (ack?.success && Array.isArray(ack?.participants)) {
           setRealParticipants(ack.participants);
@@ -516,6 +610,7 @@ export function MeetingRoomPage() {
     });
 
     const offEnded = socketService.on('meeting:ended', (payload) => {
+      clearActiveRoomSession(meetingId);
       livekitService.cleanup();
       setEndedSummary(payload?.summary || null);
       setExitState('ended');
@@ -523,6 +618,7 @@ export function MeetingRoomPage() {
     });
 
     const offCancelled = socketService.on('meeting:cancelled', () => {
+      clearActiveRoomSession(meetingId);
       livekitService.cleanup();
       setRoomError('This meeting was cancelled by the host.');
       showToast('This meeting was cancelled by the host.', 'error');
@@ -621,6 +717,14 @@ export function MeetingRoomPage() {
   const handleToggleMute = () => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
+    initialMediaRef.current.isMuted = nextMuted;
+    saveActiveRoomSession(meetingId, {
+      initialMicOn: !nextMuted,
+      initialCameraOn: isCameraOn,
+      selectedMicId: initialMediaRef.current.audioDeviceId,
+      selectedCameraId: initialMediaRef.current.videoDeviceId,
+      displayName: customDisplayName,
+    });
     livekitService.setMicrophoneEnabled(!nextMuted).catch((err) => {
       console.warn('[LiveKit Mute error]', err.message);
     });
@@ -631,6 +735,14 @@ export function MeetingRoomPage() {
   const handleToggleCamera = () => {
     const nextCamera = !isCameraOn;
     setIsCameraOn(nextCamera);
+    initialMediaRef.current.isCameraOn = nextCamera;
+    saveActiveRoomSession(meetingId, {
+      initialMicOn: !isMuted,
+      initialCameraOn: nextCamera,
+      selectedMicId: initialMediaRef.current.audioDeviceId,
+      selectedCameraId: initialMediaRef.current.videoDeviceId,
+      displayName: customDisplayName,
+    });
     livekitService.setCameraEnabled(nextCamera).catch((err) => {
       console.warn('[LiveKit Camera error]', err.message);
     });
@@ -695,12 +807,13 @@ export function MeetingRoomPage() {
   const handleLeave = async () => {
     setSubmittingLeaveOrEnd(true);
     try {
+      clearActiveRoomSession(meetingId);
       livekitService.cleanup();
       socketService.leaveMeeting(meetingId);
       await meetingService.leaveMeeting(meetingId);
       await fetchDashboardMeetings();
-      setExitState('left');
       showToast('You left the meeting.', 'info');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       showToast(err.message || 'Unable to update meeting leave status.', 'error');
     } finally {
@@ -711,6 +824,7 @@ export function MeetingRoomPage() {
   const handleEndForAll = async () => {
     setSubmittingLeaveOrEnd(true);
     try {
+      clearActiveRoomSession(meetingId);
       livekitService.cleanup();
       const result = await meetingService.endMeeting(meetingId);
       if (result?.meeting) {

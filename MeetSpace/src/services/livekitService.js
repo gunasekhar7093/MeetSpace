@@ -127,6 +127,8 @@ export class LiveKitService {
       return this.room;
     }
 
+    const { audioDeviceId, videoDeviceId, ...roomOptions } = options;
+
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
@@ -134,11 +136,13 @@ export class LiveKitService {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        ...(audioDeviceId ? { deviceId: audioDeviceId } : {}),
       },
       videoCaptureDefaults: {
         resolution: VideoPresets.h720.resolution,
+        ...(videoDeviceId ? { deviceId: videoDeviceId } : {}),
       },
-      ...options,
+      ...roomOptions,
     });
 
     this.room = room;
@@ -343,7 +347,12 @@ export class LiveKitService {
   /**
    * Start local camera and microphone publishing to LiveKit
    */
-  async startLocalMedia({ audio = true, video = true } = {}) {
+  async startLocalMedia({
+    audio = true,
+    video = true,
+    audioDeviceId,
+    videoDeviceId,
+  } = {}) {
     if (!this.room || !this.room.localParticipant) {
       throw new Error('LiveKit room is not connected.');
     }
@@ -351,14 +360,19 @@ export class LiveKitService {
     // Try microphone
     if (audio) {
       try {
-        await this.room.localParticipant.setMicrophoneEnabled(true);
+        await this.room.localParticipant.setMicrophoneEnabled(
+          true,
+          audioDeviceId ? { deviceId: audioDeviceId } : undefined
+        );
       } catch (err) {
         console.warn('[LiveKit] Microphone initial enable warning:', err.message);
         this.callbacks.onError(err);
       }
     } else {
       try {
-        await this.room.localParticipant.setMicrophoneEnabled(false);
+        if (this.room.localParticipant.getTrackPublication(Track.Source.Microphone)) {
+          await this.room.localParticipant.setMicrophoneEnabled(false);
+        }
       } catch (err) {
         console.warn('[LiveKit] Microphone initial disable warning:', err.message);
       }
@@ -367,14 +381,19 @@ export class LiveKitService {
     // Try camera
     if (video) {
       try {
-        await this.room.localParticipant.setCameraEnabled(true);
+        await this.room.localParticipant.setCameraEnabled(
+          true,
+          videoDeviceId ? { deviceId: videoDeviceId } : undefined
+        );
       } catch (err) {
         console.warn('[LiveKit] Camera initial enable warning:', err.message);
         this.callbacks.onError(err);
       }
     } else {
       try {
-        await this.room.localParticipant.setCameraEnabled(false);
+        if (this.room.localParticipant.getTrackPublication(Track.Source.Camera)) {
+          await this.room.localParticipant.setCameraEnabled(false);
+        }
       } catch (err) {
         console.warn('[LiveKit] Camera initial disable warning:', err.message);
       }

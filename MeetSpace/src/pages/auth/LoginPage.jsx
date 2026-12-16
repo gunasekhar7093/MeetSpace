@@ -52,7 +52,10 @@ export function LoginPage() {
     try {
       await login({ email: form.email.trim(), password: form.password });
       showToast('Welcome back to MeetSpace!', 'success');
-      const destination = location.state?.from?.pathname || '/dashboard';
+      const from = location.state?.from;
+      const destination = from?.pathname
+        ? `${from.pathname}${from.search || ''}`
+        : '/dashboard';
       navigate(destination, { replace: true });
     } catch (err) {
       if (Array.isArray(err.errors)) {
@@ -135,7 +138,7 @@ export function LoginPage() {
 
       <div className="ms-auth-footer">
         Don&apos;t have a MeetSpace account?{' '}
-        <Link to="/register" style={{ fontWeight: 600 }}>
+        <Link to="/register" state={location.state} style={{ fontWeight: 600 }}>
           Create account
         </Link>
       </div>

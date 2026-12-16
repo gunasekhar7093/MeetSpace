@@ -1,5 +1,7 @@
 import apiClient from './apiClient';
 
+const inFlightJoinRequests = new Map();
+
 export const meetingService = {
   apiClient,
 
@@ -35,11 +37,20 @@ export const meetingService = {
   },
 
   async joinMeeting(meetingId) {
-    const response = await apiClient.post(
-      `/meetings/${encodeURIComponent(meetingId)}/join`,
-      {}
-    );
-    return response.data;
+    const normalizedId = String(meetingId || '').trim().toLowerCase();
+    if (inFlightJoinRequests.has(normalizedId)) {
+      return inFlightJoinRequests.get(normalizedId);
+    }
+
+    const requestPromise = apiClient
+      .post(`/meetings/${encodeURIComponent(meetingId)}/join`, {})
+      .then((response) => response.data)
+      .finally(() => {
+        inFlightJoinRequests.delete(normalizedId);
+      });
+
+    inFlightJoinRequests.set(normalizedId, requestPromise);
+    return requestPromise;
   },
 
   async leaveMeeting(meetingId) {

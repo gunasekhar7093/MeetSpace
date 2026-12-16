@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAppContext';
+import { hasActiveRoomSession } from '../utils/roomSession';
 
 // Route-level code splitting using React.lazy
 const LoginPage = lazy(() =>
@@ -83,11 +84,36 @@ function PublicOnlyRoute({ children }) {
   }
 
   if (isAuthenticated) {
-    const redirectTo = location.state?.from?.pathname || '/dashboard';
+    const from = location.state?.from;
+    const redirectTo = from?.pathname
+      ? `${from.pathname}${from.search || ''}`
+      : '/dashboard';
     return <Navigate to={redirectTo} replace />;
   }
 
   return children;
+}
+
+function MeetingRoomEntry() {
+  const { meetingId } = useParams();
+  const location = useLocation();
+
+  const hasApprovedEntry = Boolean(
+    location.state?.fromPrejoin ||
+      location.state?.directJoin ||
+      location.state?.preloadedMeeting ||
+      (meetingId && hasActiveRoomSession(meetingId))
+  );
+
+  if (!hasApprovedEntry) {
+    const target = meetingId
+      ? `/join-meeting/${encodeURIComponent(meetingId)}`
+      : '/join-meeting';
+    return <Navigate to={target} replace />;
+  }
+
+  const normalizedMeetingId = String(meetingId || '').trim().toLowerCase();
+  return <MeetingRoomPage key={normalizedMeetingId || 'no-meeting'} />;
 }
 
 export function AppRoutes() {
@@ -156,10 +182,18 @@ export function AppRoutes() {
           }
         />
         <Route
+          path="/join-meeting/:meetingId"
+          element={
+            <ProtectedRoute>
+              <JoinMeetingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/room"
           element={
             <ProtectedRoute>
-              <MeetingRoomPage />
+              <MeetingRoomEntry />
             </ProtectedRoute>
           }
         />
@@ -167,7 +201,7 @@ export function AppRoutes() {
           path="/room/:meetingId"
           element={
             <ProtectedRoute>
-              <MeetingRoomPage />
+              <MeetingRoomEntry />
             </ProtectedRoute>
           }
         />
