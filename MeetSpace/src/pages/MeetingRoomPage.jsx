@@ -10,6 +10,8 @@ import {
   RotateCcw,
   AlertCircle,
   Users,
+  Clock,
+  Loader2,
 } from 'lucide-react';
 import { VideoTile } from '../components/meeting/VideoTile';
 import { MeetingChat } from '../components/meeting/MeetingChat';
@@ -106,6 +108,12 @@ export function MeetingRoomPage() {
     location.state?.displayName ?? persistedRoomSession?.displayName ?? undefined;
 
   const [meeting, setMeeting] = useState(location.state?.preloadedMeeting || null);
+  const [participantStatus, setParticipantStatus] = useState(
+    () =>
+      location.state?.initialParticipantStatus ||
+      location.state?.preloadedMeeting?.myParticipationStatus ||
+      'joined'
+  );
   const [loadingRoom, setLoadingRoom] = useState(!location.state?.preloadedMeeting);
   const [roomError, setRoomError] = useState('');
 
@@ -122,9 +130,19 @@ export function MeetingRoomPage() {
     audioDeviceId: resolvedMicId,
     videoDeviceId: resolvedCameraId,
   });
+  const isCameraOnRef = useRef(resolvedInitialCameraOn);
+  useEffect(() => {
+    isCameraOnRef.current = isCameraOn;
+  }, [isCameraOn]);
+
   const [customDisplayName] = useState(resolvedDisplayName);
 
   const preloadedMeetingRef = useRef(location.state?.preloadedMeeting || null);
+  const preloadedStatusRef = useRef(
+    location.state?.initialParticipantStatus ||
+      location.state?.preloadedMeeting?.myParticipationStatus ||
+      'joined'
+  );
   const wasActiveRefreshRef = useRef(
     Boolean(
       !location.state?.directJoin &&
@@ -135,6 +153,7 @@ export function MeetingRoomPage() {
 
   // Real-time participant presence and chat messages via Socket.IO
   const [realParticipants, setRealParticipants] = useState([]);
+  const [waitingParticipants, setWaitingParticipants] = useState([]);
   const [localStream, setLocalStream] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState({});
   const [peerConnectionStates, setPeerConnectionStates] = useState({});
@@ -144,10 +163,15 @@ export function MeetingRoomPage() {
   const [pinnedId, setPinnedId] = useState(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
-  const [isLockedLocal, setIsLockedLocal] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [showHostModal, setShowHostModal] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [confirmRemoveTarget, setConfirmRemoveTarget] = useState(null);
+  const [updatingSettingKey, setUpdatingSettingKey] = useState(null);
+  const [mutingUserId, setMutingUserId] = useState(null);
+  const [mutingAll, setMutingAll] = useState(false);
+  const [removingUserId, setRemovingUserId] = useState(null);
+  const [waitingActionUserId, setWaitingActionUserId] = useState(null);
   const [submittingLeaveOrEnd, setSubmittingLeaveOrEnd] = useState(false);
   const [exitState, setExitState] = useState(null); // null | 'left' | 'ended'
   const [endedSummary, setEndedSummary] = useState(null);
@@ -172,6 +196,11 @@ export function MeetingRoomPage() {
       if (!loadedMeeting) {
         loadedMeeting = await meetingService.getMeetingDetails(meetingId);
       }
+      const nextStatus =
+        joinData?.participant?.status ||
+        loadedMeeting?.myParticipationStatus ||
+        'joined';
+      setParticipantStatus(nextStatus);
       setMeeting(loadedMeeting);
       syncMeetingInList(loadedMeeting);
     } catch (err) {
@@ -196,6 +225,7 @@ export function MeetingRoomPage() {
       if (preloadedMeetingRef.current) {
         if (active) {
           setMeeting(preloadedMeetingRef.current);
+          setParticipantStatus(preloadedStatusRef.current || 'joined');
           setRoomError('');
           setLoadingRoom(false);
         }
@@ -204,6 +234,7 @@ export function MeetingRoomPage() {
 
       try {
         let loadedMeeting = null;
+        let nextStatus = 'joined';
         if (wasActiveRefreshRef.current) {
           loadedMeeting = await meetingService.getMeetingDetails(meetingId);
           if (
@@ -221,14 +252,20 @@ export function MeetingRoomPage() {
             }
             return;
           }
+          nextStatus = loadedMeeting.myParticipationStatus || 'joined';
         } else {
           const joinData = await meetingService.joinMeeting(meetingId);
           loadedMeeting = joinData?.meeting || null;
           if (!loadedMeeting) {
             loadedMeeting = await meetingService.getMeetingDetails(meetingId);
           }
+          nextStatus =
+            joinData?.participant?.status ||
+            loadedMeeting?.myParticipationStatus ||
+            'joined';
         }
         if (active) {
+          setParticipantStatus(nextStatus);
           setMeeting(loadedMeeting);
           setRoomError('');
           syncMeetingInList(loadedMeeting);
@@ -252,7 +289,15 @@ export function MeetingRoomPage() {
   }, [meetingId, syncMeetingInList]);
 
   useEffect(() => {
-    if (!meetingId || roomError || exitState === 'ended') return undefined;
+    if (
+      !meetingId ||
+      roomError ||
+      exitState === 'ended' ||
+      participantStatus === 'rejected' ||
+      participantStatus === 'removed'
+    ) {
+      return undefined;
+    }
 
     saveActiveRoomSession(meetingId, {
       initialMicOn: !initialMediaRef.current.isMuted,
@@ -273,6 +318,7 @@ export function MeetingRoomPage() {
     meetingId,
     roomError,
     exitState,
+    participantStatus,
     customDisplayName,
     location.pathname,
     location.search,
@@ -281,12 +327,14 @@ export function MeetingRoomPage() {
   ]);
 
   useEffect(() => {
-    if (loadingRoom || roomError || exitState) return undefined;
+    if (loadingRoom || roomError || exitState || participantStatus !== 'joined') {
+      return undefined;
+    }
     const timer = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [loadingRoom, roomError, exitState]);
+  }, [loadingRoom, roomError, exitState, participantStatus]);
 
   const hostId = meeting?.host?._id || meeting?.host?.id || meeting?.host;
   const isCurrentUserHost = Boolean(
@@ -304,12 +352,12 @@ export function MeetingRoomPage() {
 
   const roomSettings = useMemo(
     () => ({
-      isLocked: isLockedLocal,
+      isLocked: Boolean(meeting?.settings?.isLocked),
       waitingRoom: Boolean(meeting?.settings?.waitingRoomEnabled),
       allowScreenShare: meeting?.settings?.allowParticipantScreenShare ?? true,
       allowChat: meeting?.settings?.chatEnabled ?? true,
     }),
-    [isLockedLocal, meeting]
+    [meeting]
   );
 
   const selfParticipant = useMemo(
@@ -363,8 +411,95 @@ export function MeetingRoomPage() {
     [selfParticipant, otherParticipants]
   );
 
+  // Waiting room Socket.IO lifecycle (before LiveKit admission)
   useEffect(() => {
-    if (!meetingId || loadingRoom || roomError || exitState) return undefined;
+    if (!meetingId || loadingRoom || roomError || exitState || participantStatus !== 'waiting') {
+      return undefined;
+    }
+
+    socketService.connect();
+    socketService.enterWaitingRoom(meetingId, (ack) => {
+      if (ack && !ack.success && ack.message) {
+        clearActiveRoomSession(meetingId);
+        setRoomError(ack.message);
+      }
+    });
+
+    const unsubApproved = socketService.on('waiting-room:approved', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      if (payload?.meeting) {
+        setMeeting(payload.meeting);
+        syncMeetingInList(payload.meeting);
+      }
+      setParticipantStatus('joined');
+      showToast('The host admitted you to the meeting.', 'success');
+    });
+
+    const unsubRejected = socketService.on('waiting-room:rejected', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      clearActiveRoomSession(meetingId);
+      socketService.leaveWaitingRoom(meetingId);
+      setParticipantStatus('rejected');
+      setRoomError(
+        payload?.message || 'Your request to join this meeting was declined by the host.'
+      );
+    });
+
+    const unsubRemoved = socketService.on('participant:removed', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      clearActiveRoomSession(meetingId);
+      socketService.leaveWaitingRoom(meetingId);
+      setParticipantStatus('removed');
+      setRoomError(payload?.message || 'You were removed from this meeting by the host.');
+    });
+
+    const unsubSettings = socketService.on('meeting:settings-updated', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      if (payload?.settings) {
+        setMeeting((prev) =>
+          prev ? { ...prev, settings: { ...(prev.settings || {}), ...payload.settings } } : prev
+        );
+      }
+    });
+
+    const offEnded = socketService.on('meeting:ended', (payload) => {
+      clearActiveRoomSession(meetingId);
+      socketService.leaveWaitingRoom(meetingId);
+      setEndedSummary(payload?.summary || null);
+      setExitState('ended');
+      showToast('The host has ended this meeting for everyone.', 'info');
+    });
+
+    const offCancelled = socketService.on('meeting:cancelled', () => {
+      clearActiveRoomSession(meetingId);
+      socketService.leaveWaitingRoom(meetingId);
+      setRoomError('This meeting was cancelled by the host.');
+      showToast('This meeting was cancelled by the host.', 'error');
+    });
+
+    return () => {
+      unsubApproved?.();
+      unsubRejected?.();
+      unsubRemoved?.();
+      unsubSettings?.();
+      offEnded?.();
+      offCancelled?.();
+      socketService.leaveWaitingRoom(meetingId);
+    };
+  }, [
+    meetingId,
+    loadingRoom,
+    roomError,
+    exitState,
+    participantStatus,
+    showToast,
+    syncMeetingInList,
+  ]);
+
+  useEffect(() => {
+    if (!meetingId || loadingRoom || roomError || exitState || participantStatus !== 'joined') {
+      return undefined;
+    }
 
     let isSubscribed = true;
 
@@ -375,6 +510,22 @@ export function MeetingRoomPage() {
       },
       onLocalScreenStream: (_stream) => {
         // Automatically updates local screen stream reference
+      },
+      onLocalTrackMutedChanged: ({ source, isMuted: nextTrackMuted }) => {
+        if (!isSubscribed || source !== 'microphone') return;
+        setIsMuted(nextTrackMuted);
+        initialMediaRef.current.isMuted = nextTrackMuted;
+        saveActiveRoomSession(meetingId, {
+          initialMicOn: !nextTrackMuted,
+          initialCameraOn: isCameraOnRef.current,
+          selectedMicId: initialMediaRef.current.audioDeviceId,
+          selectedCameraId: initialMediaRef.current.videoDeviceId,
+          displayName: customDisplayName,
+        });
+        socketService.sendMediaState(meetingId, {
+          isMuted: nextTrackMuted,
+          isCameraOn: isCameraOnRef.current,
+        });
       },
       onRemoteStream: (userId, stream) => {
         if (isSubscribed) {
@@ -405,6 +556,14 @@ export function MeetingRoomPage() {
         setActiveScreenSharerId((current) => (current === String(user?.id) ? null : current));
         socketService.stopScreenShare(meetingId);
         showToast('Screen sharing stopped.', 'info');
+      },
+      onParticipantRemoved: () => {
+        if (!isSubscribed) return;
+        clearActiveRoomSession(meetingId);
+        livekitService.cleanup();
+        socketService.leaveMeeting(meetingId);
+        setParticipantStatus('removed');
+        setRoomError('You were removed from this meeting by the host.');
       },
       onError: (err) => {
         showToast(err.message || 'Media server communication error.', 'error');
@@ -624,6 +783,65 @@ export function MeetingRoomPage() {
       showToast('This meeting was cancelled by the host.', 'error');
     });
 
+    const unsubSettings = socketService.on('meeting:settings-updated', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      if (payload?.settings) {
+        setMeeting((prev) =>
+          prev ? { ...prev, settings: { ...(prev.settings || {}), ...payload.settings } } : prev
+        );
+        if (typeof payload.settings.isLocked === 'boolean' && String(hostId) !== String(user?.id)) {
+          showToast(
+            payload.settings.isLocked
+              ? 'The host locked this meeting room.'
+              : 'The host unlocked this meeting room.',
+            'info'
+          );
+        }
+      }
+    });
+
+    const unsubWaiting = socketService.on('waiting-room:updated', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      if (Array.isArray(payload?.waitingParticipants)) {
+        const nextList = payload.waitingParticipants;
+        setWaitingParticipants((prev) => {
+          const prevIds = new Set(prev.map((w) => w.id));
+          const added = nextList.filter((w) => !prevIds.has(w.id));
+          if (added.length > 0) {
+            showToast(
+              `${added[0].name} is waiting in the waiting room.`,
+              'info'
+            );
+          }
+          return nextList;
+        });
+      }
+    });
+
+    const unsubHostMuted = socketService.on('host:muted', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      setIsMuted(true);
+      initialMediaRef.current.isMuted = true;
+      saveActiveRoomSession(meetingId, {
+        initialMicOn: false,
+        initialCameraOn: isCameraOnRef.current,
+        selectedMicId: initialMediaRef.current.audioDeviceId,
+        selectedCameraId: initialMediaRef.current.videoDeviceId,
+        displayName: customDisplayName,
+      });
+      livekitService.setMicrophoneEnabled(false).catch(() => {});
+      showToast(payload?.message || 'The host muted your microphone.', 'info');
+    });
+
+    const unsubRemoved = socketService.on('participant:removed', (payload) => {
+      if (payload?.meetingId && payload.meetingId !== meetingId.toLowerCase()) return;
+      clearActiveRoomSession(meetingId);
+      livekitService.cleanup();
+      socketService.leaveMeeting(meetingId);
+      setParticipantStatus('removed');
+      setRoomError(payload?.message || 'You were removed from this meeting by the host.');
+    });
+
     return () => {
       isSubscribed = false;
       unsubParticipants?.();
@@ -636,12 +854,26 @@ export function MeetingRoomPage() {
       unsubMessage?.();
       unsubChatError?.();
       unsubMeetingError?.();
+      unsubSettings?.();
+      unsubWaiting?.();
+      unsubHostMuted?.();
+      unsubRemoved?.();
       offEnded?.();
       offCancelled?.();
       livekitService.cleanup();
       socketService.leaveMeeting(meetingId);
     };
-  }, [meetingId, loadingRoom, roomError, exitState, user?.id, showToast]);
+  }, [
+    meetingId,
+    loadingRoom,
+    roomError,
+    exitState,
+    participantStatus,
+    user?.id,
+    hostId,
+    customDisplayName,
+    showToast,
+  ]);
 
   const handleToggleSidebar = (panel) => {
     setActiveSidebar((prev) => {
@@ -758,27 +990,122 @@ export function MeetingRoomPage() {
     }
   };
 
-  const handleToggleParticipantMute = (_id) => {
-    showToast('Participant microphone muted in local view.', 'info');
+  const handleMuteParticipant = async (targetUserId) => {
+    if (!isCurrentUserHost || !targetUserId) return;
+    setMutingUserId(targetUserId);
+    try {
+      const result = await meetingService.muteParticipant(meetingId, targetUserId);
+      setRealParticipants((prev) =>
+        prev.map((p) => (String(p.id) === String(targetUserId) ? { ...p, isMuted: true } : p))
+      );
+      showToast(
+        result?.hadAudioTrack
+          ? 'Participant microphone muted.'
+          : 'Participant microphone is muted.',
+        'info'
+      );
+    } catch (err) {
+      showToast(err.message || 'Unable to mute participant.', 'error');
+    } finally {
+      setMutingUserId(null);
+    }
   };
 
-  const handleMuteAll = () => {
-    showToast('All participants have been muted.', 'success');
+  const handleMuteAll = async () => {
+    if (!isCurrentUserHost) return;
+    setMutingAll(true);
+    try {
+      const result = await meetingService.muteAllParticipants(meetingId);
+      const mutedSet = new Set((result?.mutedUserIds || []).map(String));
+      if (mutedSet.size > 0) {
+        setRealParticipants((prev) =>
+          prev.map((p) => (mutedSet.has(String(p.id)) ? { ...p, isMuted: true } : p))
+        );
+      }
+      if (result?.failedUserIds?.length > 0) {
+        showToast(
+          `Muted ${mutedSet.size} participant(s); failed for ${result.failedUserIds.length}.`,
+          'error'
+        );
+      } else {
+        showToast('All other participants have been muted.', 'success');
+      }
+    } catch (err) {
+      showToast(err.message || 'Unable to mute all participants.', 'error');
+    } finally {
+      setMutingAll(false);
+    }
   };
 
-  const handleRemoveParticipant = (id) => {
-    if (pinnedId === id) setPinnedId(null);
-    showToast('Participant removal requires host authorization.', 'info');
+  const handleApproveWaiting = async (targetUserId) => {
+    if (!isCurrentUserHost || !targetUserId) return;
+    setWaitingActionUserId(targetUserId);
+    try {
+      const result = await meetingService.approveWaitingParticipant(meetingId, targetUserId);
+      setWaitingParticipants(result?.waitingParticipants || []);
+      if (result?.meeting) {
+        setMeeting(result.meeting);
+        syncMeetingInList(result.meeting);
+      }
+      showToast('Participant admitted to the meeting.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Unable to admit participant.', 'error');
+    } finally {
+      setWaitingActionUserId(null);
+    }
+  };
+
+  const handleRejectWaiting = async (targetUserId) => {
+    if (!isCurrentUserHost || !targetUserId) return;
+    setWaitingActionUserId(targetUserId);
+    try {
+      const result = await meetingService.rejectWaitingParticipant(meetingId, targetUserId);
+      setWaitingParticipants(result?.waitingParticipants || []);
+      if (result?.meeting) {
+        setMeeting(result.meeting);
+        syncMeetingInList(result.meeting);
+      }
+      showToast('Participant declined from waiting room.', 'info');
+    } catch (err) {
+      showToast(err.message || 'Unable to decline participant.', 'error');
+    } finally {
+      setWaitingActionUserId(null);
+    }
+  };
+
+  const handleRequestRemoveParticipant = (participant) => {
+    if (!isCurrentUserHost || !participant?.id) return;
+    setConfirmRemoveTarget(participant);
+  };
+
+  const handleConfirmRemoveParticipant = async () => {
+    if (!isCurrentUserHost || !confirmRemoveTarget?.id) return;
+    const targetId = String(confirmRemoveTarget.id);
+    const targetName = confirmRemoveTarget.name || 'Participant';
+    setRemovingUserId(targetId);
+    try {
+      const result = await meetingService.removeParticipant(meetingId, targetId);
+      setRealParticipants((prev) => prev.filter((p) => String(p.id) !== targetId));
+      if (Array.isArray(result?.waitingParticipants)) {
+        setWaitingParticipants(result.waitingParticipants);
+      }
+      if (result?.meeting) {
+        setMeeting(result.meeting);
+        syncMeetingInList(result.meeting);
+      }
+      if (pinnedId === targetId) setPinnedId(null);
+      setConfirmRemoveTarget(null);
+      showToast(`${targetName} was removed from the meeting.`, 'info');
+    } catch (err) {
+      showToast(err.message || 'Unable to remove participant.', 'error');
+    } finally {
+      setRemovingUserId(null);
+    }
   };
 
   const handleUpdateRoomSetting = async (key, value) => {
-    if (key === 'isLocked') {
-      setIsLockedLocal(value);
-      showToast(`Room ${value ? 'locked' : 'unlocked'} locally.`, 'info');
-      return;
-    }
-
     const fieldMap = {
+      isLocked: 'isLocked',
       waitingRoom: 'waitingRoomEnabled',
       allowScreenShare: 'allowParticipantScreenShare',
       allowChat: 'chatEnabled',
@@ -786,15 +1113,32 @@ export function MeetingRoomPage() {
     const backendKey = fieldMap[key];
     if (!backendKey || !isCurrentUserHost) return;
 
+    setUpdatingSettingKey(key);
     try {
       const updated = await meetingService.updateMeeting(meetingId, {
         settings: { [backendKey]: value },
       });
       setMeeting(updated);
       syncMeetingInList(updated);
-      showToast('Meeting room setting saved.', 'success');
+      if (key === 'isLocked') {
+        showToast(
+          value
+            ? 'Meeting room locked. New guests cannot join.'
+            : 'Meeting room unlocked.',
+          'info'
+        );
+      } else if (key === 'waitingRoom') {
+        showToast(
+          value ? 'Waiting room enabled.' : 'Waiting room disabled.',
+          'info'
+        );
+      } else {
+        showToast('Meeting room setting saved.', 'success');
+      }
     } catch (err) {
       showToast(err.message || 'Failed to update meeting setting.', 'error');
+    } finally {
+      setUpdatingSettingKey(null);
     }
   };
 
@@ -809,6 +1153,7 @@ export function MeetingRoomPage() {
     try {
       clearActiveRoomSession(meetingId);
       livekitService.cleanup();
+      socketService.leaveWaitingRoom(meetingId);
       socketService.leaveMeeting(meetingId);
       await meetingService.leaveMeeting(meetingId);
       await fetchDashboardMeetings();
@@ -887,7 +1232,7 @@ export function MeetingRoomPage() {
             {roomError}
           </p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-            {meetingId && (
+            {meetingId && participantStatus !== 'removed' && participantStatus !== 'rejected' && (
               <Button variant="outline" onClick={loadAndJoinMeeting}>
                 Retry
               </Button>
@@ -895,6 +1240,61 @@ export function MeetingRoomPage() {
             <Button variant="primary" onClick={() => navigate('/dashboard')}>
               <ArrowLeft size={16} />
               <span>Back to Dashboard</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (participantStatus === 'waiting') {
+    return (
+      <div
+        className="ms-room-shell"
+        style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}
+      >
+        <div
+          style={{
+            background: 'var(--bg-surface)',
+            color: 'var(--text-primary)',
+            borderRadius: 'var(--radius-xl)',
+            padding: '36px 32px',
+            maxWidth: 460,
+            width: '100%',
+            textAlign: 'center',
+            boxShadow: 'var(--shadow-lg)',
+          }}
+        >
+          <Badge variant="warning" style={{ marginBottom: 14 }}>
+            <Clock size={12} /> Waiting Room
+          </Badge>
+          <h1 style={{ fontSize: 22, marginBottom: 8 }}>
+            Waiting for the host to let you in
+          </h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 14.5, marginBottom: 18 }}>
+            <strong>{meetingTitle}</strong> ({meetingId}) · Host: {hostName}
+          </p>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 13.5,
+              color: 'var(--text-secondary)',
+              marginBottom: 24,
+            }}
+          >
+            <Loader2 size={16} className="ms-spin" color="var(--color-primary)" />
+            <span>You will enter automatically once approved.</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <Button
+              variant="outline"
+              onClick={handleLeave}
+              loading={submittingLeaveOrEnd}
+            >
+              <ArrowLeft size={16} />
+              <span>Leave Waiting Room</span>
             </Button>
           </div>
         </div>
@@ -1088,14 +1488,21 @@ export function MeetingRoomPage() {
             ) : (
               <ParticipantsPanel
                 participants={allDisplayParticipants}
+                waitingParticipants={waitingParticipants}
                 isCurrentUserHost={isCurrentUserHost}
                 pinnedId={pinnedId}
+                mutingAll={mutingAll}
+                mutingUserId={mutingUserId}
+                removingUserId={removingUserId}
+                waitingActionUserId={waitingActionUserId}
                 onTogglePin={(id) =>
                   setPinnedId((prev) => (prev === id ? null : id))
                 }
-                onToggleParticipantMute={handleToggleParticipantMute}
+                onMuteParticipant={handleMuteParticipant}
                 onMuteAll={handleMuteAll}
-                onRemoveParticipant={handleRemoveParticipant}
+                onRemoveParticipant={handleRequestRemoveParticipant}
+                onApproveWaiting={handleApproveWaiting}
+                onRejectWaiting={handleRejectWaiting}
               />
             )}
           </aside>
@@ -1109,6 +1516,7 @@ export function MeetingRoomPage() {
         isHandRaised={isHandRaised}
         activeSidebar={activeSidebar}
         participantCount={allDisplayParticipants.length}
+        waitingCount={isCurrentUserHost ? waitingParticipants.length : 0}
         unreadCount={unreadCount}
         isHost={isCurrentUserHost}
         onToggleMute={handleToggleMute}
@@ -1134,13 +1542,48 @@ export function MeetingRoomPage() {
         isOpen={showHostModal}
         onClose={() => setShowHostModal(false)}
         roomSettings={roomSettings}
+        updatingSettingKey={updatingSettingKey}
+        mutingAll={mutingAll}
+        waitingParticipants={waitingParticipants}
+        waitingActionUserId={waitingActionUserId}
         onUpdateRoomSetting={handleUpdateRoomSetting}
         onMuteAll={handleMuteAll}
+        onApproveWaiting={handleApproveWaiting}
+        onRejectWaiting={handleRejectWaiting}
         onEndMeetingForAll={() => {
           setShowHostModal(false);
           setShowEndConfirm(true);
         }}
       />
+
+      <Modal
+        isOpen={Boolean(confirmRemoveTarget)}
+        onClose={() => setConfirmRemoveTarget(null)}
+        title={`Remove ${confirmRemoveTarget?.name || 'participant'}?`}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setConfirmRemoveTarget(null)}
+              disabled={Boolean(removingUserId)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmRemoveParticipant}
+              loading={Boolean(removingUserId)}
+            >
+              Remove Participant
+            </Button>
+          </>
+        }
+      >
+        <p style={{ color: 'var(--text-secondary)', fontSize: 14.5 }}>
+          {confirmRemoveTarget?.name || 'This participant'} will be disconnected from the meeting
+          room immediately and will not be able to rejoin this session.
+        </p>
+      </Modal>
 
       <Modal
         isOpen={showEndConfirm}

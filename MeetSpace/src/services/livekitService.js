@@ -1,4 +1,4 @@
-import { Room, RoomEvent, Track, VideoPresets } from 'livekit-client';
+import { DisconnectReason, Room, RoomEvent, Track, VideoPresets } from 'livekit-client';
 
 export class LiveKitService {
   constructor() {
@@ -11,6 +11,7 @@ export class LiveKitService {
     this.callbacks = {
       onLocalStream: () => {},
       onLocalScreenStream: () => {},
+      onLocalTrackMutedChanged: () => {},
       onRemoteStream: () => {},
       onRemoteStreamRemove: () => {},
       onConnectionStateChange: () => {},
@@ -18,6 +19,7 @@ export class LiveKitService {
       onScreenShareEnded: () => {},
       onParticipantConnected: () => {},
       onParticipantDisconnected: () => {},
+      onParticipantRemoved: () => {},
       onError: () => {},
     };
   }
@@ -162,6 +164,9 @@ export class LiveKitService {
 
     room.on(RoomEvent.Disconnected, (reason) => {
       this.callbacks.onRoomConnectionStateChange('disconnected', reason);
+      if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+        this.callbacks.onParticipantRemoved(reason);
+      }
     });
 
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
@@ -263,7 +268,13 @@ export class LiveKitService {
       }
     });
 
-    room.on(RoomEvent.TrackMuted, (_publication, participant) => {
+    room.on(RoomEvent.TrackMuted, (publication, participant) => {
+      if (participant?.isLocal) {
+        if (publication?.source === Track.Source.Microphone) {
+          this.callbacks.onLocalTrackMutedChanged({ source: 'microphone', isMuted: true });
+        }
+        return;
+      }
       const uId = String(participant.identity);
       const stream = this.remoteStreams.get(uId);
       if (stream) {
@@ -271,7 +282,13 @@ export class LiveKitService {
       }
     });
 
-    room.on(RoomEvent.TrackUnmuted, (_publication, participant) => {
+    room.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+      if (participant?.isLocal) {
+        if (publication?.source === Track.Source.Microphone) {
+          this.callbacks.onLocalTrackMutedChanged({ source: 'microphone', isMuted: false });
+        }
+        return;
+      }
       const uId = String(participant.identity);
       const stream = this.remoteStreams.get(uId);
       if (stream) {

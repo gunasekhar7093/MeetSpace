@@ -1,13 +1,21 @@
-import { Shield, Lock, MicOff, Power } from 'lucide-react';
+import { Shield, Lock, Unlock, MicOff, Power, Check, X, Clock } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
+import { Avatar } from '../common/Avatar';
+import { Badge } from '../common/Badge';
 
 export function HostControlsModal({
   isOpen,
   onClose,
   roomSettings,
+  updatingSettingKey,
+  mutingAll,
+  waitingParticipants = [],
+  waitingActionUserId,
   onUpdateRoomSetting,
   onMuteAll,
+  onApproveWaiting,
+  onRejectWaiting,
   onEndMeetingForAll,
 }) {
   return (
@@ -47,7 +55,9 @@ export function HostControlsModal({
             </div>
             <input
               type="checkbox"
+              aria-label="Lock Meeting Room"
               checked={roomSettings.isLocked}
+              disabled={updatingSettingKey === 'isLocked'}
               onChange={(e) => onUpdateRoomSetting('isLocked', e.target.checked)}
             />
           </div>
@@ -59,7 +69,9 @@ export function HostControlsModal({
             </div>
             <input
               type="checkbox"
+              aria-label="Waiting Room"
               checked={roomSettings.waitingRoom}
+              disabled={updatingSettingKey === 'waitingRoom'}
               onChange={(e) => onUpdateRoomSetting('waitingRoom', e.target.checked)}
             />
           </div>
@@ -71,7 +83,9 @@ export function HostControlsModal({
             </div>
             <input
               type="checkbox"
+              aria-label="Allow Screen Sharing"
               checked={roomSettings.allowScreenShare}
+              disabled={updatingSettingKey === 'allowScreenShare'}
               onChange={(e) => onUpdateRoomSetting('allowScreenShare', e.target.checked)}
             />
           </div>
@@ -83,19 +97,82 @@ export function HostControlsModal({
             </div>
             <input
               type="checkbox"
+              aria-label="Allow In-Meeting Chat"
               checked={roomSettings.allowChat}
+              disabled={updatingSettingKey === 'allowChat'}
               onChange={(e) => onUpdateRoomSetting('allowChat', e.target.checked)}
             />
           </div>
         </div>
 
+        {waitingParticipants.length > 0 && (
+          <div style={{ paddingTop: 8, borderTop: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 13.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={14} color="#d97706" /> Waiting Room Requests
+              </span>
+              <Badge variant="warning">{waitingParticipants.length} pending</Badge>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 190, overflowY: 'auto' }}>
+              {waitingParticipants.map((wp) => {
+                const busy = waitingActionUserId === wp.id;
+                return (
+                  <div key={wp.id} className="ms-participant-row">
+                    <div className="ms-participant-info">
+                      <Avatar name={wp.name} size="sm" />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ms-participant-name">{wp.name}</div>
+                        {wp.email && (
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {wp.email}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="ms-participant-actions">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={busy}
+                        onClick={() => onApproveWaiting?.(wp.id)}
+                        title={`Admit ${wp.name}`}
+                      >
+                        <Check size={14} /> Admit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => onRejectWaiting?.(wp.id)}
+                        title={`Decline ${wp.name}`}
+                      >
+                        <X size={14} /> Decline
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid var(--border-color)' }}>
-          <Button variant="secondary" onClick={onMuteAll}>
+          <Button
+            variant="secondary"
+            loading={mutingAll}
+            disabled={mutingAll}
+            onClick={onMuteAll}
+          >
             <MicOff size={15} />
             <span>Mute All Participants</span>
           </Button>
-          <Button variant="outline" onClick={() => onUpdateRoomSetting('isLocked', !roomSettings.isLocked)}>
-            <Lock size={15} />
+          <Button
+            variant="outline"
+            loading={updatingSettingKey === 'isLocked'}
+            disabled={updatingSettingKey === 'isLocked'}
+            onClick={() => onUpdateRoomSetting('isLocked', !roomSettings.isLocked)}
+          >
+            {roomSettings.isLocked ? <Unlock size={15} /> : <Lock size={15} />}
             <span>{roomSettings.isLocked ? 'Unlock Room' : 'Lock Room'}</span>
           </Button>
           <Button variant="danger" onClick={onEndMeetingForAll}>

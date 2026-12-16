@@ -30,6 +30,10 @@ function validateSettingsFields() {
       .optional()
       .isObject({ strict: true })
       .withMessage('Settings must be an object.'),
+    body('settings.isLocked')
+      .optional()
+      .isBoolean({ strict: true })
+      .withMessage('isLocked must be a boolean.'),
     body('settings.waitingRoomEnabled')
       .optional()
       .isBoolean({ strict: true })
@@ -59,6 +63,14 @@ export const meetingIdParamValidator = [
     .toLowerCase()
     .matches(MEETING_ID_REGEX)
     .withMessage('Invalid Meeting ID format. Expected format: xxx-xxxx-xxx.'),
+];
+
+export const participantActionValidator = [
+  ...meetingIdParamValidator,
+  param('participantId')
+    .trim()
+    .isMongoId()
+    .withMessage('Invalid participant ID.'),
 ];
 
 export const createMeetingValidator = [

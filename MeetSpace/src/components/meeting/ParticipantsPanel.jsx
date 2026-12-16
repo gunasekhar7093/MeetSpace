@@ -8,6 +8,9 @@ import {
   ShieldCheck,
   Hand,
   Search,
+  Check,
+  X,
+  Clock,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar } from '../common/Avatar';
@@ -17,12 +20,19 @@ import './meeting.css';
 
 export function ParticipantsPanel({
   participants,
+  waitingParticipants = [],
   isCurrentUserHost,
   pinnedId,
+  mutingAll = false,
+  mutingUserId = null,
+  removingUserId = null,
+  waitingActionUserId = null,
   onTogglePin,
-  onToggleParticipantMute,
+  onMuteParticipant,
   onMuteAll,
   onRemoveParticipant,
+  onApproveWaiting,
+  onRejectWaiting,
 }) {
   const [query, setQuery] = useState('');
 
@@ -57,7 +67,14 @@ export function ParticipantsPanel({
         </div>
 
         {isCurrentUserHost && (
-          <Button variant="secondary" size="sm" fullWidth onClick={onMuteAll}>
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
+            loading={mutingAll}
+            disabled={mutingAll}
+            onClick={onMuteAll}
+          >
             <MicOff size={14} />
             <span>Mute All Participants</span>
           </Button>
@@ -65,6 +82,55 @@ export function ParticipantsPanel({
       </div>
 
       <div className="ms-participants-scroll">
+        {isCurrentUserHost && waitingParticipants.length > 0 && (
+          <div className="ms-waiting-section">
+            <div className="ms-waiting-section__header">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={13} color="#d97706" /> Waiting Room
+              </span>
+              <Badge variant="warning">{waitingParticipants.length}</Badge>
+            </div>
+            {waitingParticipants.map((wp) => {
+              const busy = waitingActionUserId === wp.id;
+              return (
+                <div key={wp.id} className="ms-participant-row">
+                  <div className="ms-participant-info">
+                    <Avatar name={wp.name} size="sm" />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="ms-participant-name">{wp.name}</div>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        Waiting to join
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ms-participant-actions">
+                    <button
+                      type="button"
+                      className="ms-mini-icon-btn ms-mini-icon-btn--approve"
+                      disabled={busy}
+                      onClick={() => onApproveWaiting?.(wp.id)}
+                      title={`Admit ${wp.name}`}
+                      aria-label={`Admit ${wp.name}`}
+                    >
+                      <Check size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ms-mini-icon-btn ms-mini-icon-btn--danger"
+                      disabled={busy}
+                      onClick={() => onRejectWaiting?.(wp.id)}
+                      title={`Decline ${wp.name}`}
+                      aria-label={`Decline ${wp.name}`}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {filtered.map((p) => (
           <div key={p.id} className="ms-participant-row">
             <div className="ms-participant-info">
@@ -110,8 +176,11 @@ export function ParticipantsPanel({
                 <button
                   type="button"
                   className="ms-mini-icon-btn"
-                  onClick={() => onToggleParticipantMute(p.id)}
-                  title={p.isMuted ? 'Request unmute' : 'Mute participant'}
+                  disabled={p.isMuted || mutingUserId === p.id}
+                  onClick={() => onMuteParticipant?.(p.id)}
+                  title={p.isMuted ? 'Participant is muted' : `Mute ${p.name}`}
+                  aria-label={p.isMuted ? `${p.name} is muted` : `Mute ${p.name}`}
+                  style={p.isMuted ? { opacity: 0.75, cursor: 'default' } : undefined}
                 >
                   {p.isMuted ? <MicOff size={14} color="#d93025" /> : <Mic size={14} />}
                 </button>
@@ -142,8 +211,10 @@ export function ParticipantsPanel({
                 <button
                   type="button"
                   className="ms-mini-icon-btn ms-mini-icon-btn--danger"
-                  onClick={() => onRemoveParticipant(p.id)}
+                  disabled={removingUserId === p.id}
+                  onClick={() => onRemoveParticipant?.(p)}
                   title={`Remove ${p.name}`}
+                  aria-label={`Remove ${p.name}`}
                 >
                   <UserX size={14} />
                 </button>

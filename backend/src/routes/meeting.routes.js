@@ -11,6 +11,7 @@ import {
   listMeetingsValidator,
   meetingHistoryValidator,
   meetingIdParamValidator,
+  participantActionValidator,
   updateMeetingValidator,
 } from '../validators/meeting.validator.js';
 
@@ -70,6 +71,42 @@ router.post(
   meetingIdParamValidator,
   validateRequest,
   meetingController.endMeeting
+);
+router.get(
+  '/:meetingId/waiting',
+  meetingIdParamValidator,
+  validateRequest,
+  meetingController.getWaitingParticipants
+);
+router.post(
+  '/:meetingId/waiting/:participantId/approve',
+  participantActionValidator,
+  validateRequest,
+  meetingController.approveWaitingParticipant
+);
+router.post(
+  '/:meetingId/waiting/:participantId/reject',
+  participantActionValidator,
+  validateRequest,
+  meetingController.rejectWaitingParticipant
+);
+router.post(
+  '/:meetingId/participants/mute-all',
+  meetingIdParamValidator,
+  validateRequest,
+  meetingController.muteAllParticipants
+);
+router.post(
+  '/:meetingId/participants/:participantId/mute',
+  participantActionValidator,
+  validateRequest,
+  meetingController.muteParticipant
+);
+router.post(
+  '/:meetingId/participants/:participantId/remove',
+  participantActionValidator,
+  validateRequest,
+  meetingController.removeParticipant
 );
 
 export default router;

@@ -2,9 +2,31 @@ import crypto from 'node:crypto';
 import Meeting from '../models/Meeting.model.js';
 import {
   getMeetingRoomName,
+  getWaitingRoomName,
   presenceManager,
   verifyMeetingAccess,
+  verifyWaitingRoomAccess,
 } from './socket.utils.js';
+
+async function loadWaitingParticipantsList(meetingId) {
+  const doc = await Meeting.findOne({ meetingId })
+    .select('host participants')
+    .populate('participants.user', 'name email avatar role');
+  if (!doc) return { hostId: null, waitingParticipants: [] };
+  const waitingParticipants = (doc.participants || [])
+    .filter((p) => p.status === 'waiting' && p.user)
+    .map((p) => ({
+      id: String(p.user._id || p.user),
+      name: p.user.name || 'Participant',
+      email: p.user.email || '',
+      avatar: p.user.avatar || null,
+      requestedAt: p.joinedAt,
+    }));
+  return {
+    hostId: String(doc.host),
+    waitingParticipants,
+  };
+}
 
 export function registerSocketHandlers(io, socket) {
   async function leaveCurrentMeeting() {
@@ -85,6 +107,15 @@ export function registerSocketHandlers(io, socket) {
         participants,
       });
 
+      // If this socket is the host, sync any currently pending waiting-room participants
+      if (isHost) {
+        const { waitingParticipants } = await loadWaitingParticipantsList(meetingId);
+        socket.emit('waiting-room:updated', {
+          meetingId,
+          waitingParticipants,
+        });
+      }
+
       // Broadcast new participant to other sockets in the room
       if (isNewUser) {
         socket.to(roomName).emit('participant:joined', {
@@ -133,6 +164,87 @@ export function registerSocketHandlers(io, socket) {
       }
     }
   });
+
+  // 2b. Enter Waiting Room (validated against MongoDB status === 'waiting')
+  socket.on('waiting-room:enter', async (payload = {}, callback) => {
+    try {
+      const meetingId = String(payload.meetingId || '').trim().toLowerCase();
+      if (!meetingId) {
+        const errorMsg = 'Meeting ID is required.';
+        if (typeof callback === 'function') callback({ success: false, message: errorMsg });
+        return;
+      }
+
+      const { meeting } = await verifyWaitingRoomAccess(meetingId, socket.userId);
+      const waitingRoom = getWaitingRoomName(meetingId);
+      const userWaitingRoom = getWaitingRoomName(meetingId, socket.userId);
+
+      socket.join(waitingRoom);
+      socket.join(userWaitingRoom);
+      socket.waitingMeetingId = meetingId;
+
+      const { hostId, waitingParticipants } = await loadWaitingParticipantsList(meetingId);
+      const resolvedHostId = hostId || String(meeting.host);
+      const hostSockets = presenceManager.getUserSockets(meetingId, resolvedHostId);
+      for (const hSocketId of hostSockets) {
+        io.to(hSocketId).emit('waiting-room:updated', {
+          meetingId,
+          waitingParticipants,
+        });
+      }
+
+      if (typeof callback === 'function') {
+        callback({ success: true, meetingId, status: 'waiting' });
+      }
+    } catch (error) {
+      const message = error.message || 'Unable to enter waiting room.';
+      socket.emit('meeting:error', {
+        meetingId: payload?.meetingId,
+        message,
+      });
+      if (typeof callback === 'function') {
+        callback({ success: false, message });
+      }
+    }
+  });
+
+  // 2c. Leave Waiting Room
+  socket.on('waiting-room:leave', (payload = {}, callback) => {
+    const meetingId = String(payload.meetingId || socket.waitingMeetingId || '')
+      .trim()
+      .toLowerCase();
+    if (meetingId) {
+      socket.leave(getWaitingRoomName(meetingId));
+      socket.leave(getWaitingRoomName(meetingId, socket.userId));
+    }
+    if (socket.waitingMeetingId === meetingId) {
+      socket.waitingMeetingId = null;
+    }
+    if (typeof callback === 'function') {
+      callback({ success: true, meetingId });
+    }
+  });
+
+  // 2d. Reject client attempts to forge host-only moderation events over Socket.IO
+  for (const blockedEvent of [
+    'waiting-room:approve',
+    'waiting-room:reject',
+    'host:mute-participant',
+    'host:mute-all',
+    'host:remove-participant',
+    'meeting:settings-updated',
+  ]) {
+    socket.on(blockedEvent, (payload = {}, callback) => {
+      const errorMsg = 'Host moderation actions are only permitted through authorized host endpoints.';
+      socket.emit('meeting:error', {
+        meetingId: payload?.meetingId,
+        message: errorMsg,
+      });
+      if (typeof callback === 'function') {
+        callback({ success: false, message: errorMsg });
+      }
+    });
+  }
 
   // 3. Real-Time Chat Message
   socket.on('chat:send', async (payload = {}, callback) => {

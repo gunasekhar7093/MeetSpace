@@ -497,6 +497,36 @@
   color: var(--color-danger);
 }
 
+.ms-mini-icon-btn--approve {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.ms-mini-icon-btn--approve:hover {
+  background: #bbf7d0;
+  color: #166534;
+}
+
+.ms-waiting-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  margin-bottom: 4px;
+}
+
+.ms-waiting-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #92400e;
+}
+
 /* Bottom Controls Bar */
 .ms-room-controls {
   height: 76px;

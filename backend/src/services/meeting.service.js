@@ -1,12 +1,19 @@
 import Meeting from '../models/Meeting.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { generateMeetingId } from '../utils/meetingId.utils.js';
+import { presenceManager } from '../socket/socket.utils.js';
+import {
+  muteAllAudioTracks,
+  muteParticipantAudioTracks,
+  removeLiveKitParticipant,
+} from './livekit.service.js';
 
 const SAFE_USER_FIELDS = 'name email avatar role';
 const SCHEDULED_JOIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_MEETING_ID_ATTEMPTS = 5;
 
 const PERMITTED_SETTINGS_KEYS = [
+  'isLocked',
   'waitingRoomEnabled',
   'chatEnabled',
   'screenShareEnabled',
@@ -177,6 +184,39 @@ export async function listMeetings(userId, queryParams = {}) {
   };
 }
 
+function sanitizeWaitingMeetingView(meetingJson, userId) {
+  const selfEntries = (meetingJson.participants || []).filter(
+    (p) => getIdString(p.user) === String(userId)
+  );
+  return {
+    _id: meetingJson._id,
+    title: meetingJson.title,
+    description: meetingJson.description,
+    meetingId: meetingJson.meetingId,
+    meetingLink: meetingJson.meetingLink,
+    host: meetingJson.host,
+    scheduledAt: meetingJson.scheduledAt,
+    startedAt: meetingJson.startedAt,
+    status: meetingJson.status,
+    isInstant: meetingJson.isInstant,
+    settings: meetingJson.settings,
+    participants: selfEntries,
+    myParticipationStatus: 'waiting',
+  };
+}
+
+function buildWaitingList(meetingJson) {
+  return (meetingJson.participants || [])
+    .filter((p) => p.status === 'waiting' && p.user)
+    .map((p) => ({
+      id: getIdString(p.user),
+      name: p.user.name || 'Participant',
+      email: p.user.email || '',
+      avatar: p.user.avatar || null,
+      requestedAt: p.joinedAt,
+    }));
+}
+
 /**
  * Retrieves details for a specific meeting if the authenticated user is authorized.
  */
@@ -189,13 +229,32 @@ export async function getMeetingDetails(meetingId, userId) {
     throw new ApiError(404, 'Meeting not found.');
   }
 
-  const authorized = isUserHost(meeting, userId) || Boolean(findParticipantEntry(meeting, userId));
+  const hostAccess = isUserHost(meeting, userId);
+  const participantEntry = findParticipantEntry(meeting, userId);
+  const authorized = hostAccess || Boolean(participantEntry);
   if (!authorized) {
     throw new ApiError(403, 'You are not authorized to access details for this meeting.');
   }
 
+  if (!hostAccess && participantEntry?.status === 'removed') {
+    throw new ApiError(403, 'You were removed from this meeting by the host.');
+  }
+
+  if (!hostAccess && participantEntry?.status === 'rejected') {
+    throw new ApiError(403, 'Your request to join this meeting was declined by the host.');
+  }
+
+  const json = meeting.toJSON();
+  if (!hostAccess && participantEntry?.status === 'waiting') {
+    return {
+      meeting: sanitizeWaitingMeetingView(json, userId),
+      myParticipationStatus: 'waiting',
+    };
+  }
+
   return {
-    meeting: meeting.toJSON(),
+    meeting: json,
+    myParticipationStatus: hostAccess ? 'joined' : participantEntry.status,
   };
 }
 
@@ -234,6 +293,20 @@ export async function joinMeeting(meetingId, userId) {
   const userIsHost = isUserHost(meeting, userId);
   const existingEntry = findParticipantEntry(meeting, userId);
 
+  if (!userIsHost && existingEntry?.status === 'removed') {
+    throw new ApiError(
+      403,
+      'You were removed from this meeting by the host and cannot rejoin.'
+    );
+  }
+
+  if (!userIsHost && existingEntry?.status === 'rejected') {
+    throw new ApiError(
+      403,
+      'Your request to join this meeting was declined by the host.'
+    );
+  }
+
   if (existingEntry && existingEntry.status === 'joined') {
     return {
       meeting: await populateMeetingDoc(meeting),
@@ -244,6 +317,30 @@ export async function joinMeeting(meetingId, userId) {
         joinedAt: existingEntry.joinedAt,
         alreadyJoined: true,
       },
+    };
+  }
+
+  if (!userIsHost && meeting.settings?.isLocked) {
+    throw new ApiError(
+      403,
+      'This meeting room is locked by the host and is not accepting new participants.'
+    );
+  }
+
+  if (!userIsHost && existingEntry?.status === 'waiting' && meeting.settings?.waitingRoomEnabled) {
+    const populatedWaiting = await populateMeetingDoc(meeting);
+    return {
+      meeting: sanitizeWaitingMeetingView(populatedWaiting, userId),
+      participant: {
+        userId: String(userId),
+        isHost: false,
+        status: 'waiting',
+        joinedAt: existingEntry.joinedAt,
+        alreadyJoined: false,
+        alreadyWaiting: true,
+      },
+      waitingParticipants: buildWaitingList(populatedWaiting),
+      hostId: getIdString(meeting.host),
     };
   }
 
@@ -272,8 +369,24 @@ export async function joinMeeting(meetingId, userId) {
 
   await meeting.save();
 
+  const populated = await populateMeetingDoc(meeting);
+  if (nextStatus === 'waiting') {
+    return {
+      meeting: sanitizeWaitingMeetingView(populated, userId),
+      participant: {
+        userId: String(userId),
+        isHost: false,
+        status: 'waiting',
+        joinedAt: now,
+        alreadyJoined: false,
+      },
+      waitingParticipants: buildWaitingList(populated),
+      hostId: getIdString(meeting.host),
+    };
+  }
+
   return {
-    meeting: await populateMeetingDoc(meeting),
+    meeting: populated,
     participant: {
       userId: String(userId),
       isHost: userIsHost,
@@ -299,10 +412,11 @@ export async function leaveMeeting(meetingId, userId) {
     throw new ApiError(400, 'You are not a participant in this meeting.');
   }
 
-  if (participant.status === 'left') {
+  if (participant.status === 'left' || participant.status === 'removed' || participant.status === 'rejected') {
     return {
       meetingId: meeting.meetingId,
       status: meeting.status,
+      wasWaiting: false,
       participant: {
         userId: String(userId),
         status: participant.status,
@@ -312,15 +426,25 @@ export async function leaveMeeting(meetingId, userId) {
     };
   }
 
+  const wasWaiting = participant.status === 'waiting';
   const now = new Date();
   participant.status = 'left';
   participant.leftAt = now;
 
   await meeting.save();
 
+  let waitingParticipants = null;
+  if (wasWaiting) {
+    const populated = await populateMeetingDoc(meeting);
+    waitingParticipants = buildWaitingList(populated);
+  }
+
   return {
     meetingId: meeting.meetingId,
     status: meeting.status,
+    wasWaiting,
+    hostId: getIdString(meeting.host),
+    waitingParticipants,
     participant: {
       userId: String(userId),
       status: participant.status,
@@ -414,6 +538,7 @@ export async function updateMeeting(meetingId, userId, updates) {
     meeting.scheduledAt = new Date(updates.scheduledAt);
   }
 
+  const wasWaitingEnabled = Boolean(meeting.settings?.waitingRoomEnabled);
   if (updates.settings) {
     const safeSettings = pickPermittedSettings(updates.settings);
     meeting.settings = {
@@ -422,10 +547,303 @@ export async function updateMeeting(meetingId, userId, updates) {
     };
   }
 
+  const admittedWaitingUserIds = [];
+  if (
+    wasWaitingEnabled &&
+    updates.settings?.waitingRoomEnabled === false &&
+    !meeting.settings?.isLocked
+  ) {
+    const now = new Date();
+    const limit = meeting.settings?.participantLimit ?? 50;
+    let joinedCount = meeting.participants.filter((p) => p.status === 'joined').length;
+    for (const p of meeting.participants) {
+      if (p.status === 'waiting' && joinedCount < limit) {
+        p.status = 'joined';
+        p.joinedAt = now;
+        p.leftAt = null;
+        joinedCount += 1;
+        admittedWaitingUserIds.push(getIdString(p.user));
+      }
+    }
+  }
+
   await meeting.save();
 
+  const populated = await populateMeetingDoc(meeting);
   return {
-    meeting: await populateMeetingDoc(meeting),
+    meeting: populated,
+    admittedWaitingUserIds,
+    waitingParticipants: buildWaitingList(populated),
+    hostId: getIdString(meeting.host),
+  };
+}
+
+/**
+ * Returns the waiting-room participant list for a meeting (host-only).
+ */
+export async function getWaitingParticipants(meetingId, hostUserId) {
+  const meeting = await Meeting.findOne({ meetingId: meetingId.toLowerCase() })
+    .populate('host', SAFE_USER_FIELDS)
+    .populate('participants.user', SAFE_USER_FIELDS);
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can view the waiting room.');
+  }
+
+  return {
+    waitingParticipants: buildWaitingList(meeting.toJSON()),
+  };
+}
+
+/**
+ * Approves a pending waiting-room participant into the meeting (host-only).
+ */
+export async function approveWaitingParticipant(meetingId, hostUserId, targetUserId) {
+  const meeting = await Meeting.findOne({ meetingId: meetingId.toLowerCase() });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can approve waiting participants.');
+  }
+
+  if (meeting.status === 'ended' || meeting.status === 'cancelled') {
+    throw new ApiError(400, `Cannot admit participants to a ${meeting.status} meeting.`);
+  }
+
+  const entry = findParticipantEntry(meeting, targetUserId);
+  if (!entry) {
+    throw new ApiError(404, 'Participant was not found in the waiting room.');
+  }
+
+  if (entry.status === 'joined') {
+    const populated = await populateMeetingDoc(meeting);
+    return {
+      meeting: populated,
+      participantId: String(targetUserId),
+      alreadyJoined: true,
+      waitingParticipants: buildWaitingList(populated),
+    };
+  }
+
+  if (entry.status !== 'waiting') {
+    throw new ApiError(400, 'Participant is no longer waiting for approval.');
+  }
+
+  const activeCount = meeting.participants.filter((p) => p.status === 'joined').length;
+  const limit = meeting.settings?.participantLimit ?? 50;
+  if (activeCount >= limit) {
+    throw new ApiError(403, 'Meeting has reached its maximum participant limit.');
+  }
+
+  const now = new Date();
+  entry.status = 'joined';
+  entry.joinedAt = now;
+  entry.leftAt = null;
+  await meeting.save();
+
+  const populated = await populateMeetingDoc(meeting);
+  return {
+    meeting: populated,
+    participantId: String(targetUserId),
+    alreadyJoined: false,
+    waitingParticipants: buildWaitingList(populated),
+  };
+}
+
+/**
+ * Declines a pending waiting-room participant (host-only).
+ */
+export async function rejectWaitingParticipant(meetingId, hostUserId, targetUserId) {
+  const meeting = await Meeting.findOne({ meetingId: meetingId.toLowerCase() });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can reject waiting participants.');
+  }
+
+  if (meeting.status === 'ended' || meeting.status === 'cancelled') {
+    throw new ApiError(400, `Cannot update a ${meeting.status} meeting.`);
+  }
+
+  const entry = findParticipantEntry(meeting, targetUserId);
+  if (!entry) {
+    throw new ApiError(404, 'Participant was not found in the waiting room.');
+  }
+
+  if (entry.status === 'rejected') {
+    const populated = await populateMeetingDoc(meeting);
+    return {
+      meeting: populated,
+      participantId: String(targetUserId),
+      alreadyRejected: true,
+      waitingParticipants: buildWaitingList(populated),
+    };
+  }
+
+  if (entry.status !== 'waiting') {
+    throw new ApiError(400, 'Participant is not currently in the waiting room.');
+  }
+
+  entry.status = 'rejected';
+  entry.leftAt = new Date();
+  await meeting.save();
+
+  const populated = await populateMeetingDoc(meeting);
+  return {
+    meeting: populated,
+    participantId: String(targetUserId),
+    alreadyRejected: false,
+    waitingParticipants: buildWaitingList(populated),
+  };
+}
+
+/**
+ * Mutes an individual participant's published LiveKit microphone track (host-only).
+ */
+export async function muteParticipantByHost(meetingId, hostUserId, targetUserId) {
+  const mId = meetingId.toLowerCase();
+  const meeting = await Meeting.findOne({ meetingId: mId });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can mute participants.');
+  }
+
+  if (meeting.status === 'ended' || meeting.status === 'cancelled') {
+    throw new ApiError(400, `Cannot mute participants in a ${meeting.status} meeting.`);
+  }
+
+  if (String(targetUserId) === String(hostUserId)) {
+    throw new ApiError(400, 'Use your own microphone control to mute yourself.');
+  }
+
+  const entry = findParticipantEntry(meeting, targetUserId);
+  const inSocketPresence = presenceManager.getUserSockets(mId, targetUserId).length > 0;
+  if (!entry || (entry.status !== 'joined' && !inSocketPresence)) {
+    throw new ApiError(404, 'Target participant is not currently active in this meeting.');
+  }
+
+  const muteResult = await muteParticipantAudioTracks(mId, targetUserId);
+  presenceManager.updateMediaState(mId, targetUserId, { isMuted: true });
+
+  return {
+    meetingId: mId,
+    participantId: String(targetUserId),
+    isMuted: true,
+    ...muteResult,
+  };
+}
+
+/**
+ * Mutes all non-host participants' published LiveKit microphone tracks (host-only).
+ */
+export async function muteAllByHost(meetingId, hostUserId) {
+  const mId = meetingId.toLowerCase();
+  const meeting = await Meeting.findOne({ meetingId: mId });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can mute all participants.');
+  }
+
+  if (meeting.status === 'ended' || meeting.status === 'cancelled') {
+    throw new ApiError(400, `Cannot mute participants in a ${meeting.status} meeting.`);
+  }
+
+  const hostId = String(hostUserId);
+  const livekitResult = await muteAllAudioTracks(mId, hostId);
+  const failedSet = new Set(livekitResult.failedIdentities);
+
+  const targetIds = new Set();
+  for (const p of meeting.participants) {
+    const uid = getIdString(p.user);
+    if (uid !== hostId && p.status === 'joined' && !failedSet.has(uid)) {
+      targetIds.add(uid);
+    }
+  }
+  for (const p of presenceManager.getParticipants(mId)) {
+    if (String(p.id) !== hostId && !failedSet.has(String(p.id))) {
+      targetIds.add(String(p.id));
+    }
+  }
+  for (const uid of livekitResult.mutedIdentities) {
+    if (uid !== hostId) {
+      targetIds.add(uid);
+    }
+  }
+
+  const mutedUserIds = Array.from(targetIds);
+  for (const uid of mutedUserIds) {
+    presenceManager.updateMediaState(mId, uid, { isMuted: true });
+  }
+
+  return {
+    meetingId: mId,
+    mutedUserIds,
+    failedUserIds: livekitResult.failedIdentities,
+    trackMutedCount: livekitResult.trackMutedCount,
+  };
+}
+
+/**
+ * Removes a participant from the meeting, enforces backend re-entry blocking, and disconnects LiveKit (host-only).
+ */
+export async function removeParticipantByHost(meetingId, hostUserId, targetUserId) {
+  const mId = meetingId.toLowerCase();
+  const meeting = await Meeting.findOne({ meetingId: mId });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (!isUserHost(meeting, hostUserId)) {
+    throw new ApiError(403, 'Only the meeting host can remove participants.');
+  }
+
+  if (meeting.status === 'ended' || meeting.status === 'cancelled') {
+    throw new ApiError(400, `Cannot remove participants from a ${meeting.status} meeting.`);
+  }
+
+  if (String(targetUserId) === String(hostUserId)) {
+    throw new ApiError(400, 'Host cannot remove themselves from the meeting.');
+  }
+
+  const entry = findParticipantEntry(meeting, targetUserId);
+  if (!entry) {
+    throw new ApiError(404, 'Participant was not found in this meeting.');
+  }
+
+  if (entry.status !== 'removed') {
+    entry.status = 'removed';
+    entry.leftAt = new Date();
+    await meeting.save();
+  }
+
+  const lkResult = await removeLiveKitParticipant(mId, targetUserId);
+  const populated = await populateMeetingDoc(meeting);
+
+  return {
+    meeting: populated,
+    meetingId: mId,
+    participantId: String(targetUserId),
+    waitingParticipants: buildWaitingList(populated),
+    ...lkResult,
   };
 }
 

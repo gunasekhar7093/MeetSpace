@@ -10,8 +10,10 @@ class SocketService {
   constructor() {
     this.socket = null;
     this.currentMeetingId = null;
+    this.waitingMeetingId = null;
     this.currentMediaState = null;
     this.pendingJoinHandler = null;
+    this.pendingWaitingHandler = null;
   }
 
   getSocket() {
@@ -72,13 +74,16 @@ class SocketService {
     });
 
     this.socket.on('connect', () => {
-      // Initial join emits with explicit mediaState via pendingJoinHandler
-      if (this.pendingJoinHandler) return;
       // Re-join meeting room automatically on reconnect with last known media state
-      if (this.currentMeetingId) {
+      if (this.currentMeetingId && !this.pendingJoinHandler) {
         this.socket.emit('meeting:join', {
           meetingId: this.currentMeetingId,
           mediaState: this.currentMediaState || {},
+        });
+      }
+      if (this.waitingMeetingId && !this.pendingWaitingHandler) {
+        this.socket.emit('waiting-room:enter', {
+          meetingId: this.waitingMeetingId,
         });
       }
     });
@@ -150,6 +155,58 @@ class SocketService {
       this.pendingJoinHandler = null;
       this.currentMeetingId = null;
       this.currentMediaState = null;
+    }
+  }
+
+  enterWaitingRoom(meetingId, onAck) {
+    if (!meetingId) return;
+    const normalizedId = meetingId.trim().toLowerCase();
+    this.waitingMeetingId = normalizedId;
+
+    if (!this.socket) {
+      this.connect();
+    }
+
+    if (this.pendingWaitingHandler) {
+      this.socket.off('connect', this.pendingWaitingHandler);
+      this.pendingWaitingHandler = null;
+    }
+
+    const payload = { meetingId: normalizedId };
+    if (this.socket.connected) {
+      this.socket.emit('waiting-room:enter', payload, onAck);
+    } else {
+      const handlePendingWaiting = () => {
+        if (this.pendingWaitingHandler === handlePendingWaiting) {
+          this.pendingWaitingHandler = null;
+        }
+        if (this.waitingMeetingId !== normalizedId) return;
+        this.socket?.emit('waiting-room:enter', payload, onAck);
+      };
+      this.pendingWaitingHandler = handlePendingWaiting;
+      this.socket.once('connect', handlePendingWaiting);
+    }
+  }
+
+  leaveWaitingRoom(meetingId, onAck) {
+    const targetId = (
+      meetingId ||
+      this.waitingMeetingId ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+
+    if (this.socket && this.socket.connected && targetId) {
+      this.socket.emit('waiting-room:leave', { meetingId: targetId }, onAck);
+    }
+
+    if (!targetId || this.waitingMeetingId === targetId) {
+      if (this.pendingWaitingHandler && this.socket) {
+        this.socket.off('connect', this.pendingWaitingHandler);
+      }
+      this.pendingWaitingHandler = null;
+      this.waitingMeetingId = null;
     }
   }
 
@@ -302,8 +359,10 @@ class SocketService {
         });
       }
       this.currentMeetingId = null;
+      this.waitingMeetingId = null;
       this.currentMediaState = null;
       this.pendingJoinHandler = null;
+      this.pendingWaitingHandler = null;
       this.socket.removeAllListeners();
       this.socket.disconnect();
       this.socket = null;

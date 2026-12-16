@@ -21,6 +21,7 @@ export function MeetingControlsBar({
   isHandRaised,
   activeSidebar,
   participantCount,
+  waitingCount = 0,
   unreadCount,
   isHost,
   onToggleMute,
@@ -55,6 +56,7 @@ export function MeetingControlsBar({
           >
             <Shield size={18} />
             <span className="ms-ctrl-label">Host Controls</span>
+            {waitingCount > 0 && <span className="ms-ctrl-badge">{waitingCount}</span>}
           </button>
         )}
       </div>
@@ -114,7 +116,11 @@ export function MeetingControlsBar({
           aria-label="Toggle participants panel"
         >
           <Users size={18} />
-          <span className="ms-ctrl-badge">{participantCount}</span>
+          <span className="ms-ctrl-badge">
+            {isHost && waitingCount > 0
+              ? `${participantCount}+${waitingCount}`
+              : participantCount}
+          </span>
         </button>
 
         <button

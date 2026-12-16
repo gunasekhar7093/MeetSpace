@@ -403,11 +403,18 @@ export function JoinMeetingPage() {
       }
       // Release pre-join hardware tracks before transitioning so LiveKit acquires cleanly without duplicates
       stopAllPreviewTracks();
-      showToast(`Joined meeting ${meetingId}.`, 'success');
+      const participantStatus = joinData?.participant?.status || 'joined';
+      showToast(
+        participantStatus === 'waiting'
+          ? `Waiting for the host to admit you to ${meetingId}...`
+          : `Joined meeting ${meetingId}.`,
+        participantStatus === 'waiting' ? 'info' : 'success'
+      );
       navigate(`/room/${meetingId}`, {
         state: {
           fromPrejoin: true,
           preloadedMeeting: joinData?.meeting,
+          initialParticipantStatus: participantStatus,
           initialMicOn: micEnabled,
           initialCameraOn: cameraEnabled,
           selectedMicId: selectedMicId || undefined,

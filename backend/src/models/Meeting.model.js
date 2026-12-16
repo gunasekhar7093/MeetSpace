@@ -11,8 +11,8 @@ const participantSubSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: {
-        values: ['joined', 'left', 'waiting'],
-        message: 'Participant status must be joined, left, or waiting.',
+        values: ['joined', 'left', 'waiting', 'rejected', 'removed'],
+        message: 'Participant status must be joined, left, waiting, rejected, or removed.',
       },
       default: 'joined',
     },
@@ -30,6 +30,10 @@ const participantSubSchema = new mongoose.Schema(
 
 const meetingSettingsSchema = new mongoose.Schema(
   {
+    isLocked: {
+      type: Boolean,
+      default: false,
+    },
     waitingRoomEnabled: {
       type: Boolean,
       default: false,

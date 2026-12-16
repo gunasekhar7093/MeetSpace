@@ -7,6 +7,15 @@ export function getMeetingRoomName(meetingId) {
   return `meeting:${String(meetingId).trim().toLowerCase()}`;
 }
 
+export function getWaitingRoomName(meetingId, userId = null) {
+  if (!meetingId) return '';
+  const mId = String(meetingId).trim().toLowerCase();
+  if (userId) {
+    return `waiting:${mId}:${String(userId)}`;
+  }
+  return `waiting:${mId}`;
+}
+
 export function isValidMeetingId(meetingId) {
   if (!meetingId || typeof meetingId !== 'string') return false;
   return MEETING_ID_REGEX.test(meetingId.trim().toLowerCase());
@@ -19,7 +28,7 @@ function getIdString(entity) {
 
 /**
  * Validates that the meeting exists, is open, and that the authenticated user
- * is either the host or a recorded participant.
+ * is either the host or an actively joined participant.
  */
 export async function verifyMeetingAccess(meetingId, userId) {
   if (!isValidMeetingId(meetingId)) {
@@ -43,18 +52,90 @@ export async function verifyMeetingAccess(meetingId, userId) {
   }
 
   const isHost = getIdString(meeting.host) === String(userId);
-  const isParticipant = meeting.participants.some(
+  const participantEntry = meeting.participants.find(
     (p) => getIdString(p.user) === String(userId)
   );
 
-  if (!isHost && !isParticipant) {
-    throw new ApiError(
-      403,
-      'You are not authorized to access this meeting room.'
-    );
+  if (!isHost) {
+    if (!participantEntry) {
+      throw new ApiError(
+        403,
+        'You are not authorized to access this meeting room.'
+      );
+    }
+    if (participantEntry.status === 'waiting') {
+      throw new ApiError(
+        403,
+        'Waiting for host approval to enter this meeting room.'
+      );
+    }
+    if (participantEntry.status === 'rejected') {
+      throw new ApiError(
+        403,
+        'Your request to join this meeting was declined by the host.'
+      );
+    }
+    if (participantEntry.status === 'removed') {
+      throw new ApiError(
+        403,
+        'You were removed from this meeting by the host.'
+      );
+    }
+    if (participantEntry.status !== 'joined') {
+      throw new ApiError(
+        403,
+        'You must join the meeting before entering this room.'
+      );
+    }
   }
 
   return { meeting, isHost };
+}
+
+/**
+ * Validates that the authenticated user is currently waiting for host approval.
+ */
+export async function verifyWaitingRoomAccess(meetingId, userId) {
+  if (!isValidMeetingId(meetingId)) {
+    throw new ApiError(400, 'Invalid Meeting ID format.');
+  }
+
+  const meeting = await Meeting.findOne({
+    meetingId: meetingId.trim().toLowerCase(),
+  });
+
+  if (!meeting) {
+    throw new ApiError(404, 'Meeting not found.');
+  }
+
+  if (meeting.status === 'cancelled') {
+    throw new ApiError(400, 'This meeting has been cancelled.');
+  }
+
+  if (meeting.status === 'ended') {
+    throw new ApiError(400, 'This meeting has already ended.');
+  }
+
+  const isHost = getIdString(meeting.host) === String(userId);
+  if (isHost) {
+    throw new ApiError(400, 'Meeting host does not enter the waiting room.');
+  }
+
+  const participantEntry = meeting.participants.find(
+    (p) => getIdString(p.user) === String(userId)
+  );
+
+  if (!participantEntry || participantEntry.status !== 'waiting') {
+    if (participantEntry?.status === 'rejected') {
+      throw new ApiError(403, 'Your request to join this meeting was declined by the host.');
+    }
+    if (participantEntry?.status === 'removed') {
+      throw new ApiError(403, 'You were removed from this meeting by the host.');
+    }
+    throw new ApiError(403, 'You are not in the waiting room for this meeting.');
+  }
+
+  return { meeting, participantEntry };
 }
 
 /**
@@ -243,6 +324,42 @@ export class PresenceManager {
       remainingCount: room ? room.size : 0,
       user: userData,
       screenShareEnded,
+    };
+  }
+
+  removeUser(meetingId, userId) {
+    const mId = String(meetingId).trim().toLowerCase();
+    const uId = String(userId);
+    const room = this.rooms.get(mId);
+    if (!room) {
+      return { removed: false, socketIds: [], screenShareEnded: false, user: null };
+    }
+
+    const userPresence = room.get(uId);
+    if (!userPresence) {
+      return { removed: false, socketIds: [], screenShareEnded: false, user: null };
+    }
+
+    const socketIds = Array.from(userPresence.socketIds);
+    const userData = { id: userPresence.id, name: userPresence.name };
+    room.delete(uId);
+
+    let screenShareEnded = false;
+    if (this.getScreenSharer(mId) === uId) {
+      this.clearScreenSharer(mId, uId);
+      screenShareEnded = true;
+    }
+
+    if (room.size === 0) {
+      this.rooms.delete(mId);
+      this.screenSharers.delete(mId);
+    }
+
+    return {
+      removed: true,
+      socketIds,
+      screenShareEnded,
+      user: userData,
     };
   }
 

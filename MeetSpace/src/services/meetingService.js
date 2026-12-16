@@ -98,4 +98,59 @@ export const meetingService = {
       },
     };
   },
+
+  async getWaitingParticipants(meetingId) {
+    const response = await apiClient.get(
+      `/meetings/${encodeURIComponent(meetingId)}/waiting`
+    );
+    return response.data?.waitingParticipants || [];
+  },
+
+  async approveWaitingParticipant(meetingId, participantId) {
+    const response = await apiClient.post(
+      `/meetings/${encodeURIComponent(meetingId)}/waiting/${encodeURIComponent(
+        participantId
+      )}/approve`,
+      {}
+    );
+    return response.data;
+  },
+
+  async rejectWaitingParticipant(meetingId, participantId) {
+    const response = await apiClient.post(
+      `/meetings/${encodeURIComponent(meetingId)}/waiting/${encodeURIComponent(
+        participantId
+      )}/reject`,
+      {}
+    );
+    return response.data;
+  },
+
+  async muteParticipant(meetingId, participantId) {
+    const response = await apiClient.post(
+      `/meetings/${encodeURIComponent(meetingId)}/participants/${encodeURIComponent(
+        participantId
+      )}/mute`,
+      {}
+    );
+    return response.data;
+  },
+
+  async muteAllParticipants(meetingId) {
+    const response = await apiClient.post(
+      `/meetings/${encodeURIComponent(meetingId)}/participants/mute-all`,
+      {}
+    );
+    return response.data;
+  },
+
+  async removeParticipant(meetingId, participantId) {
+    const response = await apiClient.post(
+      `/meetings/${encodeURIComponent(meetingId)}/participants/${encodeURIComponent(
+        participantId
+      )}/remove`,
+      {}
+    );
+    return response.data;
+  },
 };
