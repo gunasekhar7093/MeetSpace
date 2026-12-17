@@ -1,12 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Video,
-  Calendar,
   Copy,
   Check,
   ArrowRight,
-  Sparkles,
   Shield,
   AlertCircle,
 } from 'lucide-react';
@@ -46,14 +44,21 @@ export function CreateMeetingPage() {
     time: defaultSchedule.time,
     participantLimit: 50,
     waitingRoomEnabled: false,
-    chatEnabled: true,
-    allowParticipantScreenShare: true,
   });
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [createdMeeting, setCreatedMeeting] = useState(null);
   const [copiedField, setCopiedField] = useState('');
+
+  useEffect(() => {
+    document.documentElement.classList.add('ms-no-page-scroll');
+    document.body.classList.add('ms-no-page-scroll');
+    return () => {
+      document.documentElement.classList.remove('ms-no-page-scroll');
+      document.body.classList.remove('ms-no-page-scroll');
+    };
+  }, []);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -74,6 +79,18 @@ export function CreateMeetingPage() {
     } else if (form.title.trim() && form.title.trim().length < 2) {
       nextErrors.title = 'Meeting title must be at least 2 characters.';
     }
+
+    const rawLimit = String(form.participantLimit ?? '').trim();
+    if (!rawLimit) {
+      nextErrors.participantLimit = 'Participant limit is required.';
+    } else {
+      const parsedLimit = Number(rawLimit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 2 || parsedLimit > 500) {
+        nextErrors.participantLimit =
+          'Participant limit must be a whole number between 2 and 500.';
+      }
+    }
+
     setErrors(nextErrors);
     return !Object.values(nextErrors).some(Boolean);
   };
@@ -98,11 +115,8 @@ export function CreateMeetingPage() {
         isInstant,
         scheduledAt,
         settings: {
-          waitingRoomEnabled: form.waitingRoomEnabled,
-          chatEnabled: form.chatEnabled,
-          screenShareEnabled: true,
-          allowParticipantScreenShare: form.allowParticipantScreenShare,
-          participantLimit: Number(form.participantLimit) || 50,
+          waitingRoomEnabled: Boolean(form.waitingRoomEnabled),
+          participantLimit: Number(form.participantLimit),
         },
       });
 
@@ -113,7 +127,11 @@ export function CreateMeetingPage() {
         const fieldErrors = {};
         for (const item of err.errors) {
           if (item.field === 'scheduledAt') fieldErrors.date = item.message;
-          else if (item.field) fieldErrors[item.field] = item.message;
+          else if (item.field === 'settings.participantLimit') {
+            fieldErrors.participantLimit = item.message;
+          } else if (item.field) {
+            fieldErrors[item.field] = item.message;
+          }
         }
         setErrors((prev) => ({ ...prev, ...fieldErrors }));
       }
@@ -134,301 +152,272 @@ export function CreateMeetingPage() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="ms-page-header">
-        <div>
-          <h1>Create a Meeting</h1>
-          <p>
-            Launch an instant video room or schedule a future meeting with backend-generated links.
-          </p>
+    <DashboardLayout
+      shellClassName="ms-app-shell--create"
+      mainClassName="ms-main-content--create"
+    >
+      <div className="ms-create-shell">
+        <div className="ms-page-header ms-create-header">
+          <h1>Create New Meet</h1>
         </div>
-      </div>
 
-      <div className="ms-two-col">
-        <Card>
-          <div className="ms-mode-tabs">
-            <button
-              type="button"
-              className={`ms-mode-tab ${mode === 'instant' ? 'ms-mode-tab--active' : ''}`}
-              onClick={() => {
-                setMode('instant');
-                setErrors({});
-                setApiError('');
-              }}
+        <div className="ms-two-col ms-create-grid">
+          <Card padded={false} className="ms-create-form-card">
+            <form
+              onSubmit={handleCreate}
+              className="ms-create-form"
+              noValidate
             >
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={16} color="var(--color-primary)" />
-                Instant Meeting
-              </strong>
-              <span>Generate a room link and start immediately</span>
-            </button>
+              <div className="ms-create-form__scroll">
+                <div className="ms-mode-tabs ms-create-mode-tabs">
+                  <button
+                    type="button"
+                    className={`ms-mode-tab ms-create-mode-tab ${
+                      mode === 'instant' ? 'ms-mode-tab--active' : ''
+                    }`}
+                    onClick={() => {
+                      setMode('instant');
+                      setErrors({});
+                      setApiError('');
+                    }}
+                  >
+                    <strong>Instant Meeting</strong>
+                  </button>
 
-            <button
-              type="button"
-              className={`ms-mode-tab ${mode === 'scheduled' ? 'ms-mode-tab--active' : ''}`}
-              onClick={() => {
-                setMode('scheduled');
-                setApiError('');
-              }}
-            >
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Calendar size={16} color="var(--color-primary)" />
-                Schedule for Later
-              </strong>
-              <span>Pick a future date and start time</span>
-            </button>
-          </div>
-
-          <form
-            onSubmit={handleCreate}
-            style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
-            noValidate
-          >
-            {apiError && (
-              <div
-                role="alert"
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-md)',
-                  background: 'var(--color-danger-light)',
-                  color: 'var(--color-danger)',
-                  fontSize: 13.5,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <AlertCircle size={16} />
-                <span>{apiError}</span>
-              </div>
-            )}
-
-            <Input
-              label={mode === 'instant' ? 'Meeting Title (Optional)' : 'Meeting Title'}
-              name="title"
-              placeholder="e.g., Weekly Product & Engineering Sync"
-              value={form.title}
-              onChange={handleChange}
-              error={errors.title}
-            />
-
-            <div className="ms-field">
-              <label htmlFor="description" className="ms-field__label">
-                Agenda / Notes (Optional)
-              </label>
-              <textarea
-                id="description"
-                name="description"
-                rows={3}
-                className="ms-textarea"
-                placeholder="Share topics or notes for participants..."
-                value={form.description}
-                onChange={handleChange}
-              />
-            </div>
-
-            {mode === 'scheduled' && (
-              <div className="ms-form-grid">
-                <Input
-                  label="Date"
-                  name="date"
-                  type="date"
-                  value={form.date}
-                  onChange={handleChange}
-                  error={errors.date}
-                />
-                <Input
-                  label="Start Time"
-                  name="time"
-                  type="time"
-                  value={form.time}
-                  onChange={handleChange}
-                  error={errors.time}
-                />
-              </div>
-            )}
-
-            <div className="ms-field">
-              <label htmlFor="participantLimit" className="ms-field__label">
-                Participant Limit
-              </label>
-              <select
-                id="participantLimit"
-                name="participantLimit"
-                className="ms-select"
-                value={form.participantLimit}
-                onChange={handleChange}
-              >
-                <option value={10}>Up to 10 participants</option>
-                <option value={25}>Up to 25 participants</option>
-                <option value={50}>Up to 50 participants</option>
-                <option value={100}>Up to 100 participants</option>
-              </select>
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: 8 }}>
-              <div className="ms-toggle-row">
-                <div>
-                  <h4>Enable in-meeting chat</h4>
-                  <p>Allow participants to send chat messages</p>
+                  <button
+                    type="button"
+                    className={`ms-mode-tab ms-create-mode-tab ${
+                      mode === 'scheduled' ? 'ms-mode-tab--active' : ''
+                    }`}
+                    onClick={() => {
+                      setMode('scheduled');
+                      setApiError('');
+                    }}
+                  >
+                    <strong>Schedule for Later</strong>
+                  </button>
                 </div>
-                <input
-                  type="checkbox"
-                  name="chatEnabled"
-                  checked={form.chatEnabled}
-                  onChange={handleChange}
-                />
-              </div>
-              <div className="ms-toggle-row">
-                <div>
-                  <h4>Enable waiting room</h4>
-                  <p>Place non-host participants in waiting status on join</p>
-                </div>
-                <input
-                  type="checkbox"
-                  name="waitingRoomEnabled"
-                  checked={form.waitingRoomEnabled}
-                  onChange={handleChange}
-                />
-              </div>
-              <div className="ms-toggle-row">
-                <div>
-                  <h4>Allow participant screen sharing</h4>
-                  <p>Participants can share their screen during the call</p>
-                </div>
-                <input
-                  type="checkbox"
-                  name="allowParticipantScreenShare"
-                  checked={form.allowParticipantScreenShare}
-                  onChange={handleChange}
-                />
-              </div>
-            </div>
 
-            <Button type="submit" size="lg" loading={isCreating}>
-              <Video size={18} />
-              <span>
-                {mode === 'instant' ? 'Create Instant Meeting' : 'Schedule Meeting'}
-              </span>
-            </Button>
-          </form>
-        </Card>
+                {apiError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--color-danger-light)',
+                      color: 'var(--color-danger)',
+                      fontSize: 13.5,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <AlertCircle size={16} />
+                    <span>{apiError}</span>
+                  </div>
+                )}
 
-        <Card>
-          {createdMeeting ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-              <div>
-                <Badge variant="success" style={{ marginBottom: 10 }}>
-                  {createdMeeting.status === 'active' ? 'Live Room Created' : 'Meeting Scheduled'}
-                </Badge>
-                <h2 style={{ fontSize: 20, marginBottom: 4 }}>{createdMeeting.title}</h2>
-                <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                  {createdMeeting.isInstant
-                    ? 'Instant session created and persisted in MongoDB.'
-                    : `${formatMeetingDate(createdMeeting.scheduledAt)} at ${formatMeetingTime(
-                        createdMeeting.scheduledAt
-                      )}`}
+                <div className="ms-create-row-pair">
+                  <Input
+                    label="Title"
+                    name="title"
+                    className="ms-create-input"
+                    placeholder="optional"
+                    value={form.title}
+                    onChange={handleChange}
+                    error={errors.title}
+                  />
+
+                  <Input
+                    label="Participant Limit"
+                    id="participantLimit"
+                    name="participantLimit"
+                    type="number"
+                    min={2}
+                    max={500}
+                    step={1}
+                    inputMode="numeric"
+                    className="ms-create-input"
+                    placeholder="e.g., 50"
+                    value={form.participantLimit}
+                    onChange={handleChange}
+                    error={errors.participantLimit}
+                  />
+                </div>
+
+                <div className="ms-field">
+                  <label htmlFor="description" className="ms-field__label">
+                    Description
+                  </label>
+                  <textarea
+                    id="description"
+                    name="description"
+                    rows={3}
+                    className="ms-textarea ms-create-textarea"
+                    placeholder="optional"
+                    value={form.description}
+                    onChange={handleChange}
+                  />
+                </div>
+
+                {mode === 'scheduled' && (
+                  <div className="ms-form-grid">
+                    <Input
+                      label="Date"
+                      name="date"
+                      type="date"
+                      className="ms-create-input"
+                      value={form.date}
+                      onChange={handleChange}
+                      error={errors.date}
+                    />
+                    <Input
+                      label="Start Time"
+                      name="time"
+                      type="time"
+                      className="ms-create-input"
+                      value={form.time}
+                      onChange={handleChange}
+                      error={errors.time}
+                    />
+                  </div>
+                )}
+
+                <div className="ms-create-approval-section">
+                  <div className="ms-create-approval-row">
+                    <div className="ms-toggle-row__text">
+                      <label
+                        id="waitingRoomLabel"
+                        htmlFor="waitingRoomEnabled"
+                        className="ms-toggle-row__title"
+                      >
+                        Approval
+                      </label>
+                      <p id="waitingRoomDesc" className="ms-create-approval-desc">
+                        Host approval to join
+                      </p>
+                    </div>
+                    <button
+                      id="waitingRoomEnabled"
+                      type="button"
+                      role="switch"
+                      aria-checked={form.waitingRoomEnabled}
+                      aria-labelledby="waitingRoomLabel"
+                      aria-describedby="waitingRoomDesc"
+                      className={`ms-switch ${form.waitingRoomEnabled ? 'ms-switch--checked' : ''}`}
+                      onClick={() => {
+                        setForm((prev) => ({
+                          ...prev,
+                          waitingRoomEnabled: !prev.waitingRoomEnabled,
+                        }));
+                        setApiError('');
+                      }}
+                    >
+                      <span className="ms-switch__thumb" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ms-create-submit-row">
+                  <Button
+                    type="submit"
+                    size="lg"
+                    className="ms-create-submit-btn"
+                    loading={isCreating}
+                  >
+                    {mode === 'instant' ? 'Start Now' : 'Create Meet'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </Card>
+
+          <Card padded={false} className="ms-create-preview-card">
+            {createdMeeting ? (
+              <div className="ms-create-result">
+                <div className="ms-create-result__header">
+                  <Badge variant="success">
+                    {createdMeeting.status === 'active' ? 'Live Room Created' : 'Meeting Scheduled'}
+                  </Badge>
+                  <h2 className="ms-create-result__title">{createdMeeting.title}</h2>
+                  <p className="ms-create-result__subtitle">
+                    {createdMeeting.isInstant
+                      ? 'Instant session created and persisted in MongoDB.'
+                      : `${formatMeetingDate(createdMeeting.scheduledAt)} at ${formatMeetingTime(
+                          createdMeeting.scheduledAt
+                        )}`}
+                  </p>
+                </div>
+
+                <div className="ms-create-result__field">
+                  <span className="ms-field__label">Meeting ID</span>
+                  <div className="ms-copy-box ms-create-copy-box">
+                    <code>{createdMeeting.meetingId}</code>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="ms-create-copy-btn"
+                      onClick={() => handleCopy(createdMeeting.meetingId, 'id')}
+                    >
+                      {copiedField === 'id' ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedField === 'id' ? 'Copied' : 'Copy ID'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="ms-create-result__field">
+                  <span className="ms-field__label">Shareable Meeting Link</span>
+                  <div className="ms-copy-box ms-create-copy-box">
+                    <code>{createdMeeting.meetingLink}</code>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="ms-create-copy-btn"
+                      onClick={() => handleCopy(createdMeeting.meetingLink, 'link')}
+                    >
+                      {copiedField === 'link' ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedField === 'link' ? 'Copied' : 'Copy Link'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="ms-create-result__security">
+                  <Shield size={16} aria-hidden="true" />
+                  <span>
+                    Generated securely by the MeetSpace backend with host ownership assigned to{' '}
+                    {createdMeeting.host?.name || user?.fullName}.
+                  </span>
+                </div>
+
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  onClick={() =>
+                    navigate(`/room/${createdMeeting.meetingId}`, {
+                      state: { preloadedMeeting: createdMeeting },
+                    })
+                  }
+                >
+                  <span>Enter Meeting Room</span>
+                  <ArrowRight size={17} />
+                </Button>
+              </div>
+            ) : (
+              <div className="ms-create-preview-empty">
+                <div className="ms-create-preview-empty__icon">
+                  <Video size={24} />
+                </div>
+                <h3 className="ms-create-preview-empty__title">
+                  Your meeting details will appear here
+                </h3>
+                <p className="ms-create-preview-empty__desc">
+                  Submit the form to generate a unique server-side Meeting ID, invite link, and direct room access.
                 </p>
               </div>
-
-              <div>
-                <label className="ms-field__label" style={{ display: 'block', marginBottom: 6 }}>
-                  Meeting ID
-                </label>
-                <div className="ms-copy-box">
-                  <code>{createdMeeting.meetingId}</code>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => handleCopy(createdMeeting.meetingId, 'id')}
-                  >
-                    {copiedField === 'id' ? <Check size={14} /> : <Copy size={14} />}
-                    <span>{copiedField === 'id' ? 'Copied' : 'Copy ID'}</span>
-                  </Button>
-                </div>
-              </div>
-
-              <div>
-                <label className="ms-field__label" style={{ display: 'block', marginBottom: 6 }}>
-                  Shareable Meeting Link
-                </label>
-                <div className="ms-copy-box">
-                  <code>{createdMeeting.meetingLink}</code>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => handleCopy(createdMeeting.meetingLink, 'link')}
-                  >
-                    {copiedField === 'link' ? <Check size={14} /> : <Copy size={14} />}
-                    <span>{copiedField === 'link' ? 'Copied' : 'Copy Link'}</span>
-                  </Button>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  background: 'var(--bg-app)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: 12,
-                  fontSize: 12.5,
-                  color: 'var(--text-muted)',
-                  display: 'flex',
-                  gap: 8,
-                }}
-              >
-                <Shield size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>
-                  Generated securely by the MeetSpace backend with host ownership assigned to{' '}
-                  {createdMeeting.host?.name || user?.fullName}.
-                </span>
-              </div>
-
-              <Button
-                variant="primary"
-                size="lg"
-                fullWidth
-                onClick={() =>
-                  navigate(`/room/${createdMeeting.meetingId}`, {
-                    state: { preloadedMeeting: createdMeeting },
-                  })
-                }
-              >
-                <span>Enter Meeting Room</span>
-                <ArrowRight size={17} />
-              </Button>
-            </div>
-          ) : (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                textAlign: 'center',
-                padding: '28px 12px',
-                gap: 12,
-              }}
-            >
-              <div
-                style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: 'var(--radius-full)',
-                  background: 'var(--color-primary-light)',
-                  color: 'var(--color-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Video size={26} />
-              </div>
-              <h3 style={{ fontSize: 17 }}>Your meeting details will appear here</h3>
-              <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 300 }}>
-                Submit the form to generate a unique server-side Meeting ID, invite link, and direct room access.
-              </p>
-            </div>
-          )}
-        </Card>
+            )}
+          </Card>
+        </div>
       </div>
     </DashboardLayout>
   );

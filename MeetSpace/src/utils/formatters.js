@@ -43,3 +43,21 @@ export function formatElapsedTimer(totalSeconds) {
   return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
+export function formatDashboardDateTime(isoOrDateString) {
+  if (!isoOrDateString) return '—';
+  const date = new Date(isoOrDateString);
+  if (Number.isNaN(date.getTime())) return '—';
+
+  const timeStr = new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = date.getFullYear();
+
+  return `${timeStr} ${day}/${month}/${year}`;
+}
+

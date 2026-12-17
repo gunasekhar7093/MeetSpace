@@ -1,29 +1,44 @@
-import { Calendar, Copy, Users, Video, Info, XCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Share2, User, Video, XCircle, PhoneOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
-import { formatMeetingDate, formatMeetingTime } from '../../utils/formatters';
+import { formatDashboardDateTime } from '../../utils/formatters';
 import { buildMeetingLink, copyTextToClipboard } from '../../utils/meetingHelpers';
 import { useAuth, useToast } from '../../hooks/useAppContext';
 
-export function MeetingCard({ meeting, onViewDetails, onCancelMeeting }) {
+export function MeetingCard({ meeting, onCancelMeeting, onEndMeeting }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [submittingAction, setSubmittingAction] = useState(false);
 
   const hostName = meeting.host?.name || meeting.hostName || 'Unknown Host';
   const hostId = meeting.host?._id || meeting.host?.id || meeting.hostId;
   const isHost = Boolean(user?.id && hostId && String(hostId) === String(user.id));
   const displayDate = meeting.scheduledAt || meeting.startedAt || meeting.createdAt;
   const link = meeting.meetingLink || buildMeetingLink(meeting.meetingId);
-  const participantCount = meeting.participants?.length ?? meeting.participantsCount ?? 0;
 
-  const handleCopyLink = async () => {
+  const handleShareLink = async () => {
     const copied = await copyTextToClipboard(link);
     if (copied) {
       showToast('Meeting link copied to clipboard.', 'success');
     } else {
       showToast(`Link: ${link}`, 'info');
+    }
+  };
+
+  const handleHostLifecycleAction = async () => {
+    if (submittingAction) return;
+    setSubmittingAction(true);
+    try {
+      if (meeting.status === 'active' && onEndMeeting) {
+        await onEndMeeting(meeting);
+      } else if (meeting.status === 'scheduled' && onCancelMeeting) {
+        await onCancelMeeting(meeting);
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -46,71 +61,79 @@ export function MeetingCard({ meeting, onViewDetails, onCancelMeeting }) {
       : 'Ended';
 
   const canJoin = meeting.status === 'active' || meeting.status === 'scheduled';
+  const canEnd = isHost && meeting.status === 'active' && Boolean(onEndMeeting);
+  const canCancel = isHost && meeting.status === 'scheduled' && Boolean(onCancelMeeting);
 
   return (
-    <article className="ms-meeting-card">
-      <div className="ms-meeting-card__top">
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <h3 className="ms-meeting-card__title" style={{ marginBottom: 0 }}>
-              {meeting.title}
-            </h3>
+    <article className="ms-dash-meeting-card">
+      <div className="ms-dash-meeting-card__top">
+        <div className="ms-dash-meeting-card__heading">
+          <div className="ms-dash-meeting-card__title-row">
+            <h3 className="ms-dash-meeting-card__title">{meeting.title}</h3>
             {isHost && <Badge variant="neutral">Host</Badge>}
           </div>
           {meeting.description && (
-            <p className="ms-meeting-card__desc" style={{ marginTop: 4 }}>
-              {meeting.description}
-            </p>
+            <p className="ms-dash-meeting-card__desc">{meeting.description}</p>
           )}
         </div>
-        <Badge variant={statusVariant}>{statusLabel}</Badge>
+        <div className="ms-dash-meeting-card__status">
+          <Badge variant={statusVariant}>
+            {meeting.status === 'active' && (
+              <span className="ms-dash-live-dot" aria-hidden="true" />
+            )}
+            {statusLabel}
+          </Badge>
+        </div>
       </div>
 
-      <div className="ms-meeting-card__meta">
-        <span className="ms-meeting-card__meta-item">
-          <Calendar size={14} />
-          {meeting.isInstant && !meeting.scheduledAt
-            ? `Started ${formatMeetingTime(displayDate)}`
-            : `${formatMeetingDate(displayDate)} · ${formatMeetingTime(displayDate)}`}
+      <div className="ms-dash-meeting-card__meta">
+        <span className="ms-dash-meeting-card__meta-item">
+          <span>{formatDashboardDateTime(displayDate)}</span>
         </span>
-        <span className="ms-meeting-card__meta-item">
-          <Users size={14} />
-          Host: {hostName} ({participantCount})
+        <span className="ms-dash-meeting-card__meta-item">
+          <User size={14} aria-hidden="true" />
+          <span>{hostName}</span>
         </span>
       </div>
 
-      <div className="ms-meeting-card__footer">
-        <span className="ms-code-chip" title="Meeting ID">
-          {meeting.meetingId}
-        </span>
+      <div className="ms-dash-meeting-card__footer">
+        <Button
+          variant="outline"
+          size="sm"
+          className="ms-dash-action-btn ms-dash-share-btn"
+          onClick={handleShareLink}
+          title="Copy meeting invitation link"
+        >
+          <Share2 size={14} />
+          <span>Share link</span>
+        </Button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Button variant="ghost" size="sm" onClick={handleCopyLink} title="Copy meeting link">
-            <Copy size={14} />
-            <span>Copy Link</span>
-          </Button>
-
-          {onViewDetails && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onViewDetails(meeting)}
-            >
-              <Info size={14} />
-              <span>Details</span>
-            </Button>
-          )}
-
-          {isHost && canJoin && onCancelMeeting && (
+        <div className="ms-dash-meeting-card__actions">
+          {canEnd && (
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => onCancelMeeting(meeting)}
-              title="Cancel meeting"
-              style={{ color: 'var(--color-danger)' }}
+              className="ms-dash-action-btn ms-dash-action-btn--danger"
+              onClick={handleHostLifecycleAction}
+              disabled={submittingAction}
+              title="End meeting for all participants"
+            >
+              <PhoneOff size={14} />
+              <span>{submittingAction ? 'Ending...' : 'End'}</span>
+            </Button>
+          )}
+
+          {canCancel && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ms-dash-action-btn ms-dash-action-btn--danger"
+              onClick={handleHostLifecycleAction}
+              disabled={submittingAction}
+              title="Cancel scheduled meeting"
             >
               <XCircle size={14} />
-              <span>Cancel</span>
+              <span>{submittingAction ? 'Cancelling...' : 'Cancel'}</span>
             </Button>
           )}
 
@@ -118,6 +141,7 @@ export function MeetingCard({ meeting, onViewDetails, onCancelMeeting }) {
             <Button
               variant="primary"
               size="sm"
+              className="ms-dash-join-btn"
               onClick={() => navigate(`/room/${meeting.meetingId}`)}
             >
               <Video size={14} />

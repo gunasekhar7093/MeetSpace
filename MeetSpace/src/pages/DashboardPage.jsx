@@ -1,30 +1,32 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Video,
-  Plus,
   Calendar,
   History,
-  Copy,
   ArrowRight,
-  Clock,
   RefreshCw,
   AlertCircle,
+  Loader2,
+  User,
 } from 'lucide-react';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
-import { Modal } from '../components/common/Modal';
 import { QuickJoinBar } from '../components/dashboard/QuickJoinBar';
 import { MeetingCard } from '../components/dashboard/MeetingCard';
 import { useAuth, useMeetings, useToast } from '../hooks/useAppContext';
+import { meetingService } from '../services/meetingService';
 import {
+  formatDashboardDateTime,
   formatDuration,
-  formatMeetingDate,
-  formatMeetingTime,
 } from '../utils/formatters';
-import { buildMeetingLink, copyTextToClipboard } from '../utils/meetingHelpers';
 import './pages.css';
+
+function getMeetingStatusPriority(status) {
+  if (status === 'active') return 0;
+  if (status === 'scheduled') return 1;
+  return 2;
+}
 
 export function DashboardPage() {
   const { user } = useAuth();
@@ -36,23 +38,31 @@ export function DashboardPage() {
     fetchDashboardMeetings,
     createMeeting,
     cancelMeetingByCode,
+    syncMeetingInList,
   } = useMeetings();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [meetingFilter, setMeetingFilter] = useState('upcoming'); // 'upcoming' | 'active' | 'hosted' | 'joined'
-  const [selectedMeeting, setSelectedMeeting] = useState(null);
   const [creatingInstant, setCreatingInstant] = useState(false);
 
-  const displayedMeetings = meetings.filter((m) => {
-    const hostId = m.host?._id || m.host?.id || m.host;
-    const isHost = Boolean(user?.id && hostId && String(hostId) === String(user.id));
+  const userId = user?.id;
 
-    if (meetingFilter === 'active') return m.status === 'active';
-    if (meetingFilter === 'hosted') return isHost;
-    if (meetingFilter === 'joined') return !isHost;
-    return m.status === 'scheduled' || m.status === 'active';
-  });
+  const displayedMeetings = useMemo(() => {
+    const filtered = meetings.filter((m) => {
+      const hostId = m.host?._id || m.host?.id || m.host;
+      const isHost = Boolean(userId && hostId && String(hostId) === String(userId));
+
+      if (meetingFilter === 'active') return m.status === 'active';
+      if (meetingFilter === 'hosted') return isHost;
+      if (meetingFilter === 'joined') return !isHost;
+      return m.status === 'scheduled' || m.status === 'active';
+    });
+
+    return [...filtered].sort(
+      (a, b) => getMeetingStatusPriority(a.status) - getMeetingStatusPriority(b.status)
+    );
+  }, [meetings, meetingFilter, userId]);
 
   const handleInstantMeeting = async () => {
     setCreatingInstant(true);
@@ -75,283 +85,232 @@ export function DashboardPage() {
   const handleCancelMeeting = async (meeting) => {
     try {
       await cancelMeetingByCode(meeting.meetingId);
+      await fetchDashboardMeetings();
       showToast(`Meeting "${meeting.title}" cancelled.`, 'info');
     } catch (err) {
       showToast(err.message || 'Could not cancel meeting.', 'error');
     }
   };
 
+  const handleEndMeeting = async (meeting) => {
+    try {
+      const result = await meetingService.endMeeting(meeting.meetingId);
+      if (result?.meeting) {
+        syncMeetingInList(result.meeting);
+      }
+      await fetchDashboardMeetings();
+      showToast(`Meeting "${meeting.title}" ended.`, 'info');
+    } catch (err) {
+      showToast(err.message || 'Could not end meeting.', 'error');
+    }
+  };
+
   return (
-    <DashboardLayout>
-      <section className="ms-hero-card" aria-label="Meeting actions">
-        <div className="ms-hero-actions">
-          <Button
-            variant="primary"
-            size="md"
-            style={{ height: 42 }}
-            onClick={handleInstantMeeting}
-            loading={creatingInstant}
-          >
-            <Video size={18} />
-            <span>Start Instant Meet</span>
-          </Button>
+    <DashboardLayout mainClassName="ms-main-content--dashboard">
+      <div className="ms-dash-page">
+        <header className="ms-dash-welcome">
+          <h1 className="ms-dash-welcome__title">Meet Space</h1>
+          <p className="ms-dash-welcome__subtitle">
+            Welcome to your workspace. Connect with your team and manage your meetings in one place.
+          </p>
+        </header>
 
-          <Button
-            variant="secondary"
-            size="md"
-            style={{ height: 42 }}
-            onClick={() => navigate('/create-meeting')}
-          >
-            <Plus size={18} />
-            <span>Create Meet</span>
-          </Button>
-
-          <QuickJoinBar />
-        </div>
-      </section>
-
-      <section className="ms-dashboard-columns">
-        <div>
-          <div className="ms-section-header" style={{ flexWrap: 'wrap' }}>
-            <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Calendar size={19} color="var(--color-primary)" />
-              Your Meetings
-            </h2>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div className="ms-pill-group">
-                {[
-                  { id: 'upcoming', label: 'Upcoming' },
-                  { id: 'active', label: 'Active' },
-                  { id: 'hosted', label: 'Hosted' },
-                  { id: 'joined', label: 'Joined' },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    className={`ms-pill-btn ${
-                      meetingFilter === tab.id ? 'ms-pill-btn--active' : ''
-                    }`}
-                    onClick={() => setMeetingFilter(tab.id)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+        <section className="ms-dash-hero" aria-label="Meeting actions">
+          <div className="ms-dash-hero-stack">
+            <div className="ms-dash-hero-buttons">
               <Button
-                variant="ghost"
-                size="sm"
-                onClick={fetchDashboardMeetings}
-                disabled={loadingMeetings}
-                title="Refresh meetings"
+                variant="primary"
+                size="lg"
+                className="ms-dash-primary-cta"
+                onClick={handleInstantMeeting}
+                loading={creatingInstant}
               >
-                <RefreshCw size={14} />
+                Start Meet
               </Button>
-            </div>
-          </div>
 
-          <div className="ms-meeting-list">
-            {loadingMeetings ? (
-              <Card>
-                <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '14px 0' }}>
-                  Loading meetings from MeetSpace server...
-                </p>
-              </Card>
-            ) : meetingsError ? (
-              <Card>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--color-danger)', fontSize: 14 }}>
-                    <AlertCircle size={16} /> {meetingsError}
-                  </span>
-                  <Button variant="outline" size="sm" onClick={fetchDashboardMeetings}>
-                    Retry
-                  </Button>
-                </div>
-              </Card>
-            ) : displayedMeetings.length > 0 ? (
-              displayedMeetings.map((meeting) => (
-                <MeetingCard
-                  key={meeting._id || meeting.meetingId}
-                  meeting={meeting}
-                  onViewDetails={setSelectedMeeting}
-                  onCancelMeeting={handleCancelMeeting}
-                />
-              ))
-            ) : (
-              <Card>
-                <p style={{ color: 'var(--text-secondary)' }}>
-                  No {meetingFilter} meetings found. Click &ldquo;Create Meet&rdquo; or start an instant meeting.
-                </p>
-              </Card>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <div className="ms-section-header">
-            <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <History size={19} color="var(--color-secondary)" />
-              Recent Meetings
-            </h2>
-            <Link
-              to="/history"
-              style={{
-                fontSize: 13.5,
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-            >
-              All history <ArrowRight size={14} />
-            </Link>
-          </div>
-
-          <div className="ms-meeting-list">
-            {loadingMeetings ? (
-              <Card>
-                <p style={{ color: 'var(--text-secondary)' }}>Loading recent sessions...</p>
-              </Card>
-            ) : recentHistory.length > 0 ? (
-              recentHistory.map((item) => {
-                const dateVal = item.endedAt || item.startedAt || item.scheduledAt;
-                return (
-                  <Card key={item._id || item.meetingId} style={{ padding: '16px 18px' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        marginBottom: 8,
-                      }}
-                    >
-                      <h3 style={{ fontSize: 15, fontWeight: 600 }}>{item.title}</h3>
-                      <span className="ms-code-chip">{item.meetingId}</span>
-                    </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 14,
-                        fontSize: 12.5,
-                        color: 'var(--text-muted)',
-                        marginBottom: 10,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span>
-                        {formatMeetingDate(dateVal)} · {formatMeetingTime(dateVal)}
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <Clock size={12} /> {formatDuration(item.durationMinutes)}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                        Host: {item.host?.name || 'Unknown'}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setSelectedMeeting(item)}
-                      >
-                        View summary
-                      </Button>
-                    </div>
-                  </Card>
-                );
-              })
-            ) : (
-              <Card>
-                <p style={{ color: 'var(--text-secondary)' }}>
-                  No completed or cancelled meetings yet.
-                </p>
-              </Card>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <Modal
-        isOpen={Boolean(selectedMeeting)}
-        onClose={() => setSelectedMeeting(null)}
-        title={selectedMeeting?.title || 'Meeting Details'}
-        footer={
-          selectedMeeting && (
-            <>
-              <Button variant="outline" onClick={() => setSelectedMeeting(null)}>
-                Close
-              </Button>
-              {(selectedMeeting.status === 'active' ||
-                selectedMeeting.status === 'scheduled') && (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    const id = selectedMeeting.meetingId;
-                    setSelectedMeeting(null);
-                    navigate(`/room/${id}`);
-                  }}
-                >
-                  Enter Meeting Room
-                </Button>
-              )}
-            </>
-          )
-        }
-      >
-        {selectedMeeting && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-              {selectedMeeting.description || 'No description provided.'}
-            </p>
-            <div className="ms-copy-box">
-              <code>
-                {selectedMeeting.meetingLink ||
-                  buildMeetingLink(selectedMeeting.meetingId)}
-              </code>
               <Button
-                size="sm"
                 variant="secondary"
-                onClick={async () => {
-                  const ok = await copyTextToClipboard(
-                    selectedMeeting.meetingLink ||
-                      buildMeetingLink(selectedMeeting.meetingId)
-                  );
-                  if (ok) showToast('Meeting link copied.', 'success');
-                }}
+                size="lg"
+                className="ms-dash-secondary-cta"
+                onClick={() => navigate('/create-meeting')}
               >
-                <Copy size={14} /> Copy
+                Create Meet
               </Button>
             </div>
-            <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', display: 'grid', gap: 6 }}>
-              <div>
-                <strong>Meeting ID:</strong> {selectedMeeting.meetingId}
+
+            <div className="ms-dash-hero-join">
+              <QuickJoinBar />
+            </div>
+          </div>
+        </section>
+
+        <section className="ms-dash-columns" aria-label="Meetings overview">
+          <div className="ms-dash-column">
+            <div className="ms-dash-section-header">
+              <div className="ms-dash-section-title-group">
+                <span className="ms-dash-section-icon ms-dash-section-icon--primary" aria-hidden="true">
+                  <Calendar size={18} />
+                </span>
+                <h2>Your Meetings</h2>
               </div>
-              <div>
-                <strong>Status:</strong> {selectedMeeting.status}
-              </div>
-              <div>
-                <strong>Host:</strong> {selectedMeeting.host?.name || 'Unknown'}
-              </div>
-              {(selectedMeeting.scheduledAt || selectedMeeting.startedAt) && (
-                <div>
-                  <strong>Time:</strong>{' '}
-                  {formatMeetingDate(
-                    selectedMeeting.scheduledAt || selectedMeeting.startedAt
-                  )}{' '}
-                  {formatMeetingTime(
-                    selectedMeeting.scheduledAt || selectedMeeting.startedAt
-                  )}
+
+              <div className="ms-dash-filter-controls">
+                <div
+                  className="ms-dash-tabs"
+                  role="tablist"
+                  aria-label="Filter meetings"
+                >
+                  {[
+                    { id: 'upcoming', label: 'Upcoming' },
+                    { id: 'active', label: 'Active' },
+                    { id: 'hosted', label: 'Hosted' },
+                    { id: 'joined', label: 'Joined' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={meetingFilter === tab.id}
+                      className={`ms-dash-tab ${
+                        meetingFilter === tab.id ? 'ms-dash-tab--active' : ''
+                      }`}
+                      onClick={() => setMeetingFilter(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-              {typeof selectedMeeting.durationMinutes === 'number' && (
-                <div>
-                  <strong>Duration:</strong>{' '}
-                  {formatDuration(selectedMeeting.durationMinutes)}
-                </div>
+
+                <button
+                  type="button"
+                  className="ms-dash-refresh-btn"
+                  onClick={fetchDashboardMeetings}
+                  disabled={loadingMeetings}
+                  title="Refresh meetings"
+                  aria-label="Refresh meetings"
+                >
+                  <RefreshCw
+                    size={17}
+                    className={loadingMeetings ? 'ms-dash-spin' : ''}
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div className="ms-dash-meeting-list">
+              {loadingMeetings ? (
+                <Card className="ms-dash-state-card">
+                  <div className="ms-dash-state">
+                    <span className="ms-dash-state__icon" aria-hidden="true">
+                      <Loader2 size={20} className="ms-dash-spin" />
+                    </span>
+                    <div className="ms-dash-state__content">
+                      <h3>Loading meetings...</h3>
+                      <p>Fetching your upcoming and active sessions from MeetSpace.</p>
+                    </div>
+                  </div>
+                </Card>
+              ) : meetingsError ? (
+                <Card className="ms-dash-state-card ms-dash-state-card--error">
+                  <div className="ms-dash-state ms-dash-state--row" role="alert">
+                    <div className="ms-dash-state__lead">
+                      <span className="ms-dash-state__icon ms-dash-state__icon--danger" aria-hidden="true">
+                        <AlertCircle size={20} />
+                      </span>
+                      <div className="ms-dash-state__content">
+                        <h3>Unable to load meetings</h3>
+                        <p>{meetingsError}</p>
+                      </div>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={fetchDashboardMeetings}>
+                      Retry
+                    </Button>
+                  </div>
+                </Card>
+              ) : displayedMeetings.length > 0 ? (
+                displayedMeetings.map((meeting) => (
+                  <MeetingCard
+                    key={meeting._id || meeting.meetingId}
+                    meeting={meeting}
+                    onCancelMeeting={handleCancelMeeting}
+                    onEndMeeting={handleEndMeeting}
+                  />
+                ))
+              ) : (
+                <Card className="ms-dash-state-card">
+                  <div className="ms-dash-state">
+                    <span className="ms-dash-state__icon" aria-hidden="true">
+                      <Calendar size={20} />
+                    </span>
+                    <div className="ms-dash-state__content">
+                      <h3>No {meetingFilter} meetings</h3>
+                      <p>
+                        Start an instant meeting or click &ldquo;Create Meet&rdquo; to schedule one.
+                      </p>
+                    </div>
+                  </div>
+                </Card>
               )}
             </div>
           </div>
-        )}
-      </Modal>
+
+          <aside className="ms-dash-column" aria-label="Recent meetings">
+            <div className="ms-dash-history-section">
+              <div className="ms-dash-section-header ms-dash-section-header--history">
+                <div className="ms-dash-section-title-group">
+                  <h2>Recent Meetings</h2>
+                </div>
+                <Link to="/history" className="ms-dash-history-all-link">
+                  <span>All history</span>
+                  <ArrowRight size={14} />
+                </Link>
+              </div>
+
+              <div className="ms-dash-history-list">
+                {loadingMeetings ? (
+                  <div className="ms-dash-history-state">
+                    <Loader2 size={18} className="ms-dash-spin" aria-hidden="true" />
+                    <span>Loading recent sessions...</span>
+                  </div>
+                ) : recentHistory.length > 0 ? (
+                  recentHistory.map((item) => {
+                    const dateVal = item.endedAt || item.startedAt || item.scheduledAt;
+                    return (
+                      <article
+                        key={item._id || item.meetingId}
+                        className="ms-dash-history-card"
+                      >
+                        <h3 className="ms-dash-history-card__title">{item.title}</h3>
+
+                        <div className="ms-dash-history-card__meta">
+                          <div className="ms-dash-history-card__meta-lead">
+                            <span className="ms-dash-history-card__meta-item">
+                              <User size={13} aria-hidden="true" />
+                              <span>{item.host?.name || 'Unknown'}</span>
+                            </span>
+                            <span className="ms-dash-history-card__duration">
+                              {formatDuration(item.durationMinutes)}
+                            </span>
+                          </div>
+                          <span className="ms-dash-history-card__time">
+                            {formatDashboardDateTime(dateVal)}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })
+                ) : (
+                  <div className="ms-dash-history-state ms-dash-history-state--empty">
+                    <History size={20} aria-hidden="true" />
+                    <p>No completed or cancelled meetings yet.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        </section>
+      </div>
+
     </DashboardLayout>
   );
 }

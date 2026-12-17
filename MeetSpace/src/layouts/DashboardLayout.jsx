@@ -1,20 +1,16 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Link, useNavigate } from 'react-router-dom';
+import { NavLink, Link } from 'react-router-dom';
 import {
   Video,
-  Settings,
-  LogOut,
   Menu,
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/common/Avatar';
-import { useAuth, useToast } from '../hooks/useAppContext';
+import { useAuth } from '../hooks/useAppContext';
 import './layouts.css';
 
-export function DashboardLayout({ children }) {
-  const { user, isAuthenticated, logout } = useAuth();
-  const { showToast } = useToast();
-  const navigate = useNavigate();
+export function DashboardLayout({ children, mainClassName = '', shellClassName = '' }) {
+  const { user, isAuthenticated } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
@@ -31,14 +27,8 @@ export function DashboardLayout({ children }) {
     day: 'numeric',
   }).format(now);
 
-  const handleSignOut = async () => {
-    await logout();
-    showToast('Signed out of MeetSpace.', 'info');
-    navigate('/login');
-  };
-
   return (
-    <div className="ms-app-shell">
+    <div className={`ms-app-shell ${shellClassName}`.trim()}>
       <header className="ms-topbar">
         <div className="ms-topbar__left">
           <Link to="/dashboard" className="ms-brand">
@@ -51,17 +41,6 @@ export function DashboardLayout({ children }) {
 
         <div className="ms-topbar__right">
           <span className="ms-topbar__clock">{formattedClock}</span>
-
-          <NavLink
-            to="/settings"
-            className={({ isActive }) =>
-              `ms-icon-link ${isActive ? 'ms-icon-link--active' : ''}`
-            }
-            title="Settings"
-            aria-label="Settings"
-          >
-            <Settings size={18} />
-          </NavLink>
 
           <NavLink
             to="/profile"
@@ -78,17 +57,7 @@ export function DashboardLayout({ children }) {
             <span>{(user?.fullName || user?.name || 'User').split(' ')[0]}</span>
           </NavLink>
 
-          {isAuthenticated ? (
-            <button
-              type="button"
-              className="ms-icon-link"
-              onClick={handleSignOut}
-              title="Sign out"
-              aria-label="Sign out"
-            >
-              <LogOut size={18} />
-            </button>
-          ) : (
+          {!isAuthenticated && (
             <Link to="/login" className="ms-nav__link">
               Sign in
             </Link>
@@ -115,18 +84,9 @@ export function DashboardLayout({ children }) {
         >
           <span>Profile</span>
         </NavLink>
-        <NavLink
-          to="/settings"
-          onClick={() => setMobileOpen(false)}
-          className={({ isActive }) =>
-            `ms-nav__link ${isActive ? 'ms-nav__link--active' : ''}`
-          }
-        >
-          <span>Settings</span>
-        </NavLink>
       </div>
 
-      <main className="ms-main-content">{children}</main>
+      <main className={`ms-main-content ${mainClassName}`.trim()}>{children}</main>
     </div>
   );
 }

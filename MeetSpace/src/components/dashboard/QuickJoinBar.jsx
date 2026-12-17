@@ -23,11 +23,11 @@ export function QuickJoinBar() {
   };
 
   return (
-    <form className="ms-quick-join-form" onSubmit={handleSubmit} noValidate>
-      <div style={{ flex: 1 }}>
+    <form className="ms-dash-quick-join" onSubmit={handleSubmit} noValidate>
+      <div className="ms-dash-quick-join__input">
         <Input
           name="quickJoinCode"
-          placeholder="Enter Meeting ID or link"
+          placeholder="Enter Meeting ID or invite link"
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
@@ -35,10 +35,15 @@ export function QuickJoinBar() {
           }}
           error={error}
           leftIcon={<Keyboard size={16} />}
-          aria-label="Meeting ID or link"
+          aria-label="Meeting ID or invitation link"
         />
       </div>
-      <Button type="submit" variant="outline" size="md" style={{ height: 42 }}>
+      <Button
+        type="submit"
+        variant="outline"
+        size="md"
+        className="ms-dash-quick-join__submit"
+      >
         <span>Join</span>
         <ArrowRight size={15} />
       </Button>
