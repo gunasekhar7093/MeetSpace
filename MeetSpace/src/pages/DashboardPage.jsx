@@ -108,13 +108,6 @@ export function DashboardPage() {
   return (
     <DashboardLayout mainClassName="ms-main-content--dashboard">
       <div className="ms-dash-page">
-        <header className="ms-dash-welcome">
-          <h1 className="ms-dash-welcome__title">Meet Space</h1>
-          <p className="ms-dash-welcome__subtitle">
-            Welcome to your workspace. Connect with your team and manage your meetings in one place.
-          </p>
-        </header>
-
         <section className="ms-dash-hero" aria-label="Meeting actions">
           <div className="ms-dash-hero-stack">
             <div className="ms-dash-hero-buttons">

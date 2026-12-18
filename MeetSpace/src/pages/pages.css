@@ -498,31 +498,9 @@
   min-width: 0;
 }
 
-/* Welcome Section */
-.ms-dash-welcome {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ms-dash-welcome__title {
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.ms-dash-welcome__subtitle {
-  font-size: 15px;
-  color: var(--text-secondary);
-  max-width: 680px;
-}
-
 /* Meeting Actions Hero (Unified on Page Canvas) */
 .ms-dash-hero {
-  padding: 8px 0 4px;
+  padding: 4px 0;
 }
 
 .ms-dash-hero-stack {
@@ -545,6 +523,7 @@
 .ms-dash-secondary-cta {
   min-height: 48px;
   padding: 12px 28px;
+  border-radius: 9999px;
   font-size: 15.5px;
   font-weight: 600;
 }
@@ -1086,16 +1065,8 @@
     gap: 18px;
   }
 
-  .ms-dash-welcome__title {
-    font-size: 22px;
-  }
-
-  .ms-dash-welcome__subtitle {
-    font-size: 14px;
-  }
-
   .ms-dash-hero {
-    padding: 4px 0 0;
+    padding: 0;
   }
 
   .ms-dash-hero-stack {
