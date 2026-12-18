@@ -5,15 +5,19 @@ export class LiveKitService {
     this.room = null;
     this.localStream = null;
     this.screenStream = null;
-    this.remoteStreams = new Map(); // Map<userId, MediaStream>
+    this.remoteStreams = new Map(); // Map<userId, MediaStream> (camera + mic only)
+    this.remoteScreenStreams = new Map(); // Map<userId, MediaStream> (screen share only)
     this.audioElements = new Map(); // Map<trackSid, HTMLAudioElement>
     this.connectionStates = new Map(); // Map<userId, string>
+    this.activeSpeakerIds = new Set(); // Set<userId>
     this.callbacks = {
       onLocalStream: () => {},
       onLocalScreenStream: () => {},
       onLocalTrackMutedChanged: () => {},
       onRemoteStream: () => {},
+      onRemoteScreenStream: () => {},
       onRemoteStreamRemove: () => {},
+      onActiveSpeakersChange: () => {},
       onConnectionStateChange: () => {},
       onRoomConnectionStateChange: () => {},
       onScreenShareEnded: () => {},
@@ -40,12 +44,36 @@ export class LiveKitService {
     return this.remoteStreams.get(String(userId)) || null;
   }
 
+  getRemoteScreenStream(userId) {
+    return this.remoteScreenStreams.get(String(userId)) || null;
+  }
+
   getConnectionState(userId) {
     return this.connectionStates.get(String(userId)) || 'connected';
   }
 
+  getActiveSpeakerIds() {
+    return Array.from(this.activeSpeakerIds);
+  }
+
   isScreenSharing() {
     return Boolean(this.screenStream && this.screenStream.active);
+  }
+
+  resolveParticipantId(participant) {
+    if (!participant) return '';
+    if (participant.identity) {
+      return String(participant.identity);
+    }
+    if (participant.metadata) {
+      try {
+        const parsed = JSON.parse(participant.metadata);
+        if (parsed?.userId) return String(parsed.userId);
+      } catch {
+        // Ignore malformed participant metadata
+      }
+    }
+    return '';
   }
 
   getOrCreateRemoteStream(userId) {
@@ -56,6 +84,66 @@ export class LiveKitService {
       this.remoteStreams.set(id, stream);
     }
     return stream;
+  }
+
+  getOrCreateRemoteScreenStream(userId) {
+    const id = String(userId);
+    let stream = this.remoteScreenStreams.get(id);
+    if (!stream) {
+      stream = new MediaStream();
+      this.remoteScreenStreams.set(id, stream);
+    }
+    return stream;
+  }
+
+  handleRemoteTrackAdded(track, publication, participant) {
+    const uId = this.resolveParticipantId(participant);
+    if (!uId || !track) return;
+
+    const source = publication?.source ?? track.source;
+
+    if (track.kind === Track.Kind.Video) {
+      if (source === Track.Source.ScreenShare) {
+        const screenStream = this.getOrCreateRemoteScreenStream(uId);
+        const existingVideoTracks = screenStream.getVideoTracks();
+        if (track.mediaStreamTrack && !existingVideoTracks.includes(track.mediaStreamTrack)) {
+          existingVideoTracks.forEach((t) => screenStream.removeTrack(t));
+          screenStream.addTrack(track.mediaStreamTrack);
+        }
+        this.callbacks.onRemoteScreenStream(uId, screenStream);
+      } else {
+        const cameraStream = this.getOrCreateRemoteStream(uId);
+        const existingVideoTracks = cameraStream.getVideoTracks();
+        if (track.mediaStreamTrack && !existingVideoTracks.includes(track.mediaStreamTrack)) {
+          existingVideoTracks.forEach((t) => cameraStream.removeTrack(t));
+          cameraStream.addTrack(track.mediaStreamTrack);
+        }
+        this.callbacks.onRemoteStream(uId, cameraStream);
+      }
+    } else if (track.kind === Track.Kind.Audio) {
+      if (source === Track.Source.ScreenShareAudio) {
+        const screenStream = this.getOrCreateRemoteScreenStream(uId);
+        const existingAudioTracks = screenStream.getAudioTracks();
+        if (track.mediaStreamTrack && !existingAudioTracks.includes(track.mediaStreamTrack)) {
+          existingAudioTracks.forEach((t) => screenStream.removeTrack(t));
+          screenStream.addTrack(track.mediaStreamTrack);
+        }
+        this.attachRemoteAudio(uId, track);
+        this.callbacks.onRemoteScreenStream(uId, screenStream);
+      } else {
+        const cameraStream = this.getOrCreateRemoteStream(uId);
+        const existingAudioTracks = cameraStream.getAudioTracks();
+        if (track.mediaStreamTrack && !existingAudioTracks.includes(track.mediaStreamTrack)) {
+          existingAudioTracks.forEach((t) => cameraStream.removeTrack(t));
+          cameraStream.addTrack(track.mediaStreamTrack);
+        }
+        this.attachRemoteAudio(uId, track);
+        this.callbacks.onRemoteStream(uId, cameraStream);
+      }
+    }
+
+    this.connectionStates.set(uId, 'connected');
+    this.callbacks.onConnectionStateChange(uId, 'connected');
   }
 
   attachRemoteAudio(userId, track) {
@@ -150,6 +238,8 @@ export class LiveKitService {
     this.room = room;
 
     // Room connection state listeners
+    this.callbacks.onRoomConnectionStateChange('connecting');
+
     room.on(RoomEvent.Connected, () => {
       this.callbacks.onRoomConnectionStateChange('connected');
     });
@@ -163,6 +253,8 @@ export class LiveKitService {
     });
 
     room.on(RoomEvent.Disconnected, (reason) => {
+      this.activeSpeakerIds.clear();
+      this.callbacks.onActiveSpeakersChange([], false);
       this.callbacks.onRoomConnectionStateChange('disconnected', reason);
       if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
         this.callbacks.onParticipantRemoved(reason);
@@ -170,21 +262,52 @@ export class LiveKitService {
     });
 
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
-      this.callbacks.onRoomConnectionStateChange(state);
+      const normalized = state === 'signalReconnecting' ? 'reconnecting' : state;
+      this.callbacks.onRoomConnectionStateChange(normalized);
+    });
+
+    // LiveKit active speaker detection (local + remote)
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers = []) => {
+      const nextSpeakerIds = [];
+      let localSpeaking = false;
+
+      for (const speaker of speakers) {
+        if (speaker?.isLocal) {
+          localSpeaking = true;
+        }
+        const id = this.resolveParticipantId(speaker);
+        if (id && !nextSpeakerIds.includes(id)) {
+          nextSpeakerIds.push(id);
+        }
+      }
+
+      this.activeSpeakerIds = new Set(nextSpeakerIds);
+      this.callbacks.onActiveSpeakersChange(nextSpeakerIds, localSpeaking);
     });
 
     // Remote participant lifecycle
     room.on(RoomEvent.ParticipantConnected, (participant) => {
-      const uId = String(participant.identity);
+      const uId = this.resolveParticipantId(participant);
+      if (!uId) return;
       this.connectionStates.set(uId, 'connected');
       this.callbacks.onConnectionStateChange(uId, 'connected');
       this.callbacks.onParticipantConnected(participant);
     });
 
     room.on(RoomEvent.ParticipantDisconnected, (participant) => {
-      const uId = String(participant.identity);
+      const uId = this.resolveParticipantId(participant);
+      if (!uId) return;
       this.connectionStates.delete(uId);
       this.remoteStreams.delete(uId);
+      this.remoteScreenStreams.delete(uId);
+
+      if (this.activeSpeakerIds.delete(uId)) {
+        const localSpeaking = Boolean(this.room?.localParticipant?.isSpeaking);
+        this.callbacks.onActiveSpeakersChange(
+          Array.from(this.activeSpeakerIds),
+          localSpeaking
+        );
+      }
 
       // Clean up audio elements associated with participant
       participant.trackPublications?.forEach((pub) => {
@@ -193,6 +316,7 @@ export class LiveKitService {
         }
       });
 
+      this.callbacks.onRemoteScreenStream(uId, null);
       this.callbacks.onRemoteStreamRemove(uId);
       this.callbacks.onConnectionStateChange(uId, 'disconnected');
       this.callbacks.onParticipantDisconnected(participant);
@@ -200,83 +324,65 @@ export class LiveKitService {
 
     // Remote track subscription events
     room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      const uId = String(participant.identity);
-      const stream = this.getOrCreateRemoteStream(uId);
-
-      if (track.kind === Track.Kind.Video) {
-        // If incoming is screen share, replace camera video track in stream with screen share
-        // If incoming is camera, add if no screen share or replace old camera
-        const existingVideoTracks = stream.getVideoTracks();
-        if (track.source === Track.Source.ScreenShare) {
-          existingVideoTracks.forEach((t) => stream.removeTrack(t));
-          if (track.mediaStreamTrack) {
-            stream.addTrack(track.mediaStreamTrack);
-          }
-        } else if (track.source === Track.Source.Camera) {
-          // If already has screen share, don't override active screen share
-          const hasScreenTrack = existingVideoTracks.some(
-            (t) => t.label && t.label.toLowerCase().includes('screen')
-          );
-          if (!hasScreenTrack) {
-            existingVideoTracks.forEach((t) => stream.removeTrack(t));
-            if (track.mediaStreamTrack) {
-              stream.addTrack(track.mediaStreamTrack);
-            }
-          }
-        } else if (track.mediaStreamTrack) {
-          existingVideoTracks.forEach((t) => stream.removeTrack(t));
-          stream.addTrack(track.mediaStreamTrack);
-        }
-      } else if (track.kind === Track.Kind.Audio) {
-        const existingAudioTracks = stream.getAudioTracks();
-        existingAudioTracks.forEach((t) => stream.removeTrack(t));
-        if (track.mediaStreamTrack) {
-          stream.addTrack(track.mediaStreamTrack);
-        }
-        // Direct audio playback guarantee
-        this.attachRemoteAudio(uId, track);
-      }
-
-      this.connectionStates.set(uId, 'connected');
-      this.callbacks.onConnectionStateChange(uId, 'connected');
-      this.callbacks.onRemoteStream(uId, stream);
+      this.handleRemoteTrackAdded(track, publication, participant);
     });
 
     room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
-      const uId = String(participant.identity);
-      const stream = this.remoteStreams.get(uId);
-
-      if (stream && track.mediaStreamTrack) {
-        stream.removeTrack(track.mediaStreamTrack);
-      }
+      const uId = this.resolveParticipantId(participant);
+      if (!uId) return;
+      const source = publication?.source ?? track.source;
 
       if (track.kind === Track.Kind.Audio && track.sid) {
         this.detachRemoteAudio(track.sid);
       }
 
-      // If screen share was unsubscribed, restore camera track if available
-      if (track.source === Track.Source.ScreenShare && stream) {
-        const cameraPub = participant.getTrackPublication(Track.Source.Camera);
-        if (cameraPub?.track?.mediaStreamTrack) {
-          stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
-          stream.addTrack(cameraPub.track.mediaStreamTrack);
+      if (
+        source === Track.Source.ScreenShare ||
+        source === Track.Source.ScreenShareAudio
+      ) {
+        const screenStream = this.remoteScreenStreams.get(uId);
+        if (screenStream && track.mediaStreamTrack) {
+          screenStream.removeTrack(track.mediaStreamTrack);
         }
+        if (!screenStream || screenStream.getVideoTracks().length === 0) {
+          this.remoteScreenStreams.delete(uId);
+          this.callbacks.onRemoteScreenStream(uId, null);
+        } else {
+          this.callbacks.onRemoteScreenStream(uId, screenStream);
+        }
+        return;
       }
 
-      if (stream) {
-        this.callbacks.onRemoteStream(uId, stream);
+      const cameraStream = this.remoteStreams.get(uId);
+      if (cameraStream && track.mediaStreamTrack) {
+        cameraStream.removeTrack(track.mediaStreamTrack);
+      }
+      if (cameraStream) {
+        this.callbacks.onRemoteStream(uId, cameraStream);
       }
     });
 
     room.on(RoomEvent.TrackMuted, (publication, participant) => {
+      const uId = this.resolveParticipantId(participant);
+      if (publication?.source === Track.Source.Microphone && uId) {
+        if (this.activeSpeakerIds.delete(uId)) {
+          const localSpeaking = participant?.isLocal
+            ? false
+            : Boolean(this.room?.localParticipant?.isSpeaking);
+          this.callbacks.onActiveSpeakersChange(
+            Array.from(this.activeSpeakerIds),
+            localSpeaking
+          );
+        }
+      }
+
       if (participant?.isLocal) {
         if (publication?.source === Track.Source.Microphone) {
           this.callbacks.onLocalTrackMutedChanged({ source: 'microphone', isMuted: true });
         }
         return;
       }
-      const uId = String(participant.identity);
-      const stream = this.remoteStreams.get(uId);
+      const stream = uId ? this.remoteStreams.get(uId) : null;
       if (stream) {
         this.callbacks.onRemoteStream(uId, stream);
       }
@@ -289,8 +395,8 @@ export class LiveKitService {
         }
         return;
       }
-      const uId = String(participant.identity);
-      const stream = this.remoteStreams.get(uId);
+      const uId = this.resolveParticipantId(participant);
+      const stream = uId ? this.remoteStreams.get(uId) : null;
       if (stream) {
         this.callbacks.onRemoteStream(uId, stream);
       }
@@ -332,31 +438,35 @@ export class LiveKitService {
     });
 
     // Connect to SFU
-    await room.connect(url, token);
+    try {
+      await room.connect(url, token);
+    } catch (err) {
+      this.callbacks.onRoomConnectionStateChange('failed');
+      throw err;
+    }
 
     // Initial sync for any participants already present
     room.remoteParticipants?.forEach((participant) => {
-      const uId = String(participant.identity);
+      const uId = this.resolveParticipantId(participant);
+      if (!uId) return;
       this.connectionStates.set(uId, 'connected');
       this.callbacks.onConnectionStateChange(uId, 'connected');
 
       participant.trackPublications?.forEach((pub) => {
         if (pub.isSubscribed && pub.track) {
-          const stream = this.getOrCreateRemoteStream(uId);
-          if (pub.track.mediaStreamTrack) {
-            if (pub.kind === Track.Kind.Video) {
-              stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
-              stream.addTrack(pub.track.mediaStreamTrack);
-            } else if (pub.kind === Track.Kind.Audio) {
-              stream.getAudioTracks().forEach((t) => stream.removeTrack(t));
-              stream.addTrack(pub.track.mediaStreamTrack);
-              this.attachRemoteAudio(uId, pub.track);
-            }
-          }
-          this.callbacks.onRemoteStream(uId, stream);
+          this.handleRemoteTrackAdded(pub.track, pub, participant);
         }
       });
     });
+
+    if (Array.isArray(room.activeSpeakers) && room.activeSpeakers.length > 0) {
+      const initialSpeakers = room.activeSpeakers
+        .map((s) => this.resolveParticipantId(s))
+        .filter(Boolean);
+      const localSpeaking = room.activeSpeakers.some((s) => s?.isLocal);
+      this.activeSpeakerIds = new Set(initialSpeakers);
+      this.callbacks.onActiveSpeakersChange(initialSpeakers, localSpeaking);
+    }
 
     return room;
   }
@@ -481,16 +591,9 @@ export class LiveKitService {
   }
 
   /**
-   * Stop screen sharing
+   * Stop screen sharing without allowing a stalled WebRTC renegotiation to hang the UI
    */
   async stopScreenShare() {
-    if (this.room?.localParticipant) {
-      try {
-        await this.room.localParticipant.setScreenShareEnabled(false);
-      } catch (err) {
-        console.warn('[LiveKit] stopScreenShare error:', err);
-      }
-    }
     if (this.screenStream) {
       this.screenStream.getTracks().forEach((t) => {
         try {
@@ -501,7 +604,34 @@ export class LiveKitService {
       });
       this.screenStream = null;
     }
+
+    const lp = this.room?.localParticipant;
+    if (lp) {
+      [Track.Source.ScreenShare, Track.Source.ScreenShareAudio].forEach((source) => {
+        const pub = lp.getTrackPublication(source);
+        const mediaTrack = pub?.track?.mediaStreamTrack;
+        if (mediaTrack) {
+          try {
+            mediaTrack.stop();
+          } catch {
+            // Ignore track stop error
+          }
+        }
+      });
+    }
+
     this.callbacks.onLocalScreenStream(null);
+
+    if (lp) {
+      try {
+        await Promise.race([
+          lp.setScreenShareEnabled(false),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      } catch (err) {
+        console.warn('[LiveKit] stopScreenShare error:', err);
+      }
+    }
   }
 
   handleScreenShareEnded() {
@@ -574,7 +704,9 @@ export class LiveKitService {
 
     // 5. Clear participant maps
     this.remoteStreams.clear();
+    this.remoteScreenStreams.clear();
     this.connectionStates.clear();
+    this.activeSpeakerIds.clear();
   }
 }
 

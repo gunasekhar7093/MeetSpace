@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Copy,
-  MonitorUp,
   Lock,
   ShieldCheck,
   X,
@@ -14,6 +13,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { VideoTile } from '../components/meeting/VideoTile';
+import { ScreenShareStage } from '../components/meeting/ScreenShareStage';
 import { MeetingChat } from '../components/meeting/MeetingChat';
 import { ParticipantsPanel } from '../components/meeting/ParticipantsPanel';
 import { MeetingControlsBar } from '../components/meeting/MeetingControlsBar';
@@ -173,8 +173,13 @@ export function MeetingRoomPage() {
   const [realParticipants, setRealParticipants] = useState([]);
   const [waitingParticipants, setWaitingParticipants] = useState([]);
   const [localStream, setLocalStream] = useState(null);
+  const [localScreenStream, setLocalScreenStream] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState({});
+  const [remoteScreenStreams, setRemoteScreenStreams] = useState({});
   const [peerConnectionStates, setPeerConnectionStates] = useState({});
+  const [roomConnectionState, setRoomConnectionState] = useState('connecting');
+  const [activeSpeakerIds, setActiveSpeakerIds] = useState([]);
+  const [localIsSpeaking, setLocalIsSpeaking] = useState(false);
   const [messages, setMessages] = useState([]);
   const [activeSidebar, setActiveSidebar] = useState(null); // 'chat' | 'participants' | null
   const [unreadCount, setUnreadCount] = useState(0);
@@ -198,6 +203,13 @@ export function MeetingRoomPage() {
   useEffect(() => {
     activeSidebarRef.current = activeSidebar;
   }, [activeSidebar]);
+
+  const isScreenSharingRef = useRef(isScreenSharing);
+  useEffect(() => {
+    isScreenSharingRef.current = isScreenSharing;
+  }, [isScreenSharing]);
+
+  const screenShareAttemptRef = useRef(0);
 
   const loadAndJoinMeeting = useCallback(async () => {
     if (!meetingId) {
@@ -378,6 +390,11 @@ export function MeetingRoomPage() {
     [meeting]
   );
 
+  const activeSpeakerSet = useMemo(
+    () => new Set(activeSpeakerIds.map(String)),
+    [activeSpeakerIds]
+  );
+
   const selfParticipant = useMemo(
     () => ({
       id: String(user?.id || 'self'),
@@ -388,13 +405,29 @@ export function MeetingRoomPage() {
       isMuted,
       isCameraOn,
       isScreenSharing,
-      isSpeaking: !isMuted,
+      isSpeaking:
+        !isMuted &&
+        (localIsSpeaking || activeSpeakerSet.has(String(user?.id || 'self'))),
       isHandRaised,
       avatarColor: user?.avatarColor || '#1a73e8',
-      stream: isScreenSharing ? (livekitService.getScreenStream() || localStream) : localStream,
-      connectionState: 'connected',
+      stream: localStream,
+      connectionState: roomConnectionState,
     }),
-    [user?.id, user?.email, displayName, isCurrentUserHost, isMuted, isCameraOn, isScreenSharing, isHandRaised, user?.avatarColor, localStream]
+    [
+      user?.id,
+      user?.email,
+      displayName,
+      isCurrentUserHost,
+      isMuted,
+      isCameraOn,
+      isScreenSharing,
+      localIsSpeaking,
+      activeSpeakerSet,
+      isHandRaised,
+      user?.avatarColor,
+      localStream,
+      roomConnectionState,
+    ]
   );
 
   const otherParticipants = useMemo(() => {
@@ -403,8 +436,18 @@ export function MeetingRoomPage() {
       .map((p) => {
         const uId = String(p.id);
         const remoteStream = remoteStreams[uId] || null;
-        const connState = peerConnectionStates[uId] || 'new';
-        const isSharing = Boolean(p.isScreenSharing || String(activeScreenSharerId) === uId);
+        const rawPeerState = peerConnectionStates[uId];
+        const connState =
+          roomConnectionState === 'failed' || roomConnectionState === 'disconnected'
+            ? 'failed'
+            : roomConnectionState === 'reconnecting'
+            ? 'reconnecting'
+            : rawPeerState || 'connecting';
+        const isSharing = Boolean(
+          p.isScreenSharing ||
+            String(activeScreenSharerId) === uId ||
+            remoteScreenStreams[uId]
+        );
         return {
           id: uId,
           name: p.name || 'Participant',
@@ -415,14 +458,24 @@ export function MeetingRoomPage() {
           isMuted: p.isMuted ?? true,
           isCameraOn: p.isCameraOn ?? false,
           isScreenSharing: isSharing,
-          isSpeaking: !p.isMuted && connState === 'connected',
+          isSpeaking:
+            !p.isMuted && connState === 'connected' && activeSpeakerSet.has(uId),
           isHandRaised: Boolean(p.isHandRaised),
           avatarColor: p.avatarColor || getParticipantColor(p.name),
           stream: remoteStream,
           connectionState: connState,
         };
       });
-  }, [realParticipants, user?.id, remoteStreams, peerConnectionStates, activeScreenSharerId]);
+  }, [
+    realParticipants,
+    user?.id,
+    remoteStreams,
+    remoteScreenStreams,
+    peerConnectionStates,
+    roomConnectionState,
+    activeScreenSharerId,
+    activeSpeakerSet,
+  ]);
 
   const allDisplayParticipants = useMemo(
     () => [selfParticipant, ...otherParticipants],
@@ -440,6 +493,42 @@ export function MeetingRoomPage() {
       ...allDisplayParticipants.filter((p) => String(p.id) !== String(pinnedId)),
     ];
   }, [allDisplayParticipants, pinnedId]);
+
+  const resolvedScreenSharerId = useMemo(() => {
+    if (isScreenSharing) return String(user?.id || 'self');
+    if (activeScreenSharerId) return String(activeScreenSharerId);
+    const firstRemoteScreenId = Object.keys(remoteScreenStreams)[0];
+    return firstRemoteScreenId || null;
+  }, [isScreenSharing, user?.id, activeScreenSharerId, remoteScreenStreams]);
+
+  const isLocalPresenter = Boolean(
+    resolvedScreenSharerId && resolvedScreenSharerId === String(user?.id || 'self')
+  );
+
+  const presentationPresenter = useMemo(() => {
+    if (!resolvedScreenSharerId) return null;
+    return (
+      allDisplayParticipants.find(
+        (p) => String(p.id) === String(resolvedScreenSharerId)
+      ) || null
+    );
+  }, [allDisplayParticipants, resolvedScreenSharerId]);
+
+  const presentationStream = useMemo(() => {
+    if (!resolvedScreenSharerId) return null;
+    if (isLocalPresenter) {
+      return localScreenStream || livekitService.getScreenStream();
+    }
+    return (
+      remoteScreenStreams[resolvedScreenSharerId] ||
+      livekitService.getRemoteScreenStream(resolvedScreenSharerId)
+    );
+  }, [
+    resolvedScreenSharerId,
+    isLocalPresenter,
+    localScreenStream,
+    remoteScreenStreams,
+  ]);
 
   // Waiting room Socket.IO lifecycle (before LiveKit admission)
   useEffect(() => {
@@ -536,14 +625,21 @@ export function MeetingRoomPage() {
     // 1. Configure LiveKit service callbacks
     livekitService.setCallbacks({
       onLocalStream: (stream) => {
-        if (isSubscribed) setLocalStream(stream);
+        if (isSubscribed) {
+          setLocalStream(stream ? new MediaStream(stream.getTracks()) : null);
+        }
       },
-      onLocalScreenStream: (_stream) => {
-        // Automatically updates local screen stream reference
+      onLocalScreenStream: (stream) => {
+        if (isSubscribed) {
+          setLocalScreenStream(stream ? new MediaStream(stream.getTracks()) : null);
+        }
       },
       onLocalTrackMutedChanged: ({ source, isMuted: nextTrackMuted }) => {
         if (!isSubscribed || source !== 'microphone') return;
         setIsMuted(nextTrackMuted);
+        if (nextTrackMuted) {
+          setLocalIsSpeaking(false);
+        }
         initialMediaRef.current.isMuted = nextTrackMuted;
         saveActiveRoomSession(meetingId, {
           initialMicOn: !nextTrackMuted,
@@ -559,12 +655,32 @@ export function MeetingRoomPage() {
       },
       onRemoteStream: (userId, stream) => {
         if (isSubscribed) {
-          setRemoteStreams((prev) => ({ ...prev, [userId]: stream }));
+          setRemoteStreams((prev) => ({
+            ...prev,
+            [userId]: stream ? new MediaStream(stream.getTracks()) : null,
+          }));
         }
+      },
+      onRemoteScreenStream: (userId, stream) => {
+        if (!isSubscribed) return;
+        setRemoteScreenStreams((prev) => {
+          const next = { ...prev };
+          if (stream && stream.getVideoTracks().length > 0) {
+            next[userId] = new MediaStream(stream.getTracks());
+          } else {
+            delete next[userId];
+          }
+          return next;
+        });
       },
       onRemoteStreamRemove: (userId) => {
         if (isSubscribed) {
           setRemoteStreams((prev) => {
+            const next = { ...prev };
+            delete next[userId];
+            return next;
+          });
+          setRemoteScreenStreams((prev) => {
             const next = { ...prev };
             delete next[userId];
             return next;
@@ -574,6 +690,14 @@ export function MeetingRoomPage() {
             delete next[userId];
             return next;
           });
+          setActiveSpeakerIds((prev) => prev.filter((id) => String(id) !== String(userId)));
+        }
+      },
+      onActiveSpeakersChange: (speakerIds, localSpeaking) => {
+        if (!isSubscribed) return;
+        setActiveSpeakerIds(Array.isArray(speakerIds) ? speakerIds.map(String) : []);
+        if (typeof localSpeaking === 'boolean') {
+          setLocalIsSpeaking(localSpeaking);
         }
       },
       onConnectionStateChange: (userId, state) => {
@@ -581,11 +705,26 @@ export function MeetingRoomPage() {
           setPeerConnectionStates((prev) => ({ ...prev, [userId]: state }));
         }
       },
+      onRoomConnectionStateChange: (state) => {
+        if (isSubscribed && state) {
+          setRoomConnectionState(state);
+          if (state === 'disconnected' || state === 'failed') {
+            setActiveSpeakerIds([]);
+            setLocalIsSpeaking(false);
+          }
+        }
+      },
       onScreenShareEnded: () => {
+        if (!isSubscribed) return;
+        const wasSharing = isScreenSharingRef.current;
+        isScreenSharingRef.current = false;
         setIsScreenSharing(false);
+        setLocalScreenStream(null);
         setActiveScreenSharerId((current) => (current === String(user?.id) ? null : current));
-        socketService.stopScreenShare(meetingId);
-        showToast('Screen sharing stopped.', 'info');
+        if (wasSharing) {
+          socketService.stopScreenShare(meetingId);
+          showToast('Screen sharing stopped.', 'info');
+        }
       },
       onParticipantRemoved: () => {
         if (!isSubscribed) return;
@@ -697,6 +836,18 @@ export function MeetingRoomPage() {
           delete next[leftId];
           return next;
         });
+        setRemoteScreenStreams((prev) => {
+          const next = { ...prev };
+          delete next[leftId];
+          return next;
+        });
+        setPeerConnectionStates((prev) => {
+          const next = { ...prev };
+          delete next[leftId];
+          return next;
+        });
+        setActiveSpeakerIds((prev) => prev.filter((id) => String(id) !== leftId));
+        setActiveScreenSharerId((prev) => (prev && String(prev) === leftId ? null : prev));
         setPinnedId((prev) => (prev && String(prev) === leftId ? null : prev));
         const name = payload.user?.name || 'A participant';
         showToast(`${name} left the meeting.`, 'info');
@@ -898,6 +1049,10 @@ export function MeetingRoomPage() {
       offCancelled?.();
       livekitService.cleanup();
       socketService.leaveMeeting(meetingId);
+      setActiveSpeakerIds([]);
+      setLocalIsSpeaking(false);
+      setLocalScreenStream(null);
+      setRemoteScreenStreams({});
     };
   }, [
     meetingId,
@@ -938,30 +1093,44 @@ export function MeetingRoomPage() {
   };
 
   const handleToggleScreenShare = async () => {
-    if (!roomSettings.allowScreenShare && !isCurrentUserHost) {
+    const isCurrentlyLocalSharing =
+      isScreenSharing ||
+      (activeScreenSharerId && String(activeScreenSharerId) === String(user?.id));
+
+    if (!isCurrentlyLocalSharing && !roomSettings.allowScreenShare && !isCurrentUserHost) {
       showToast('Screen sharing is disabled by the host.', 'error');
       return;
     }
 
-    if (isScreenSharing) {
+    if (isCurrentlyLocalSharing) {
+      screenShareAttemptRef.current += 1;
+      isScreenSharingRef.current = false;
+      setIsScreenSharing(false);
+      setLocalScreenStream(null);
+      setActiveScreenSharerId((current) => (current === String(user?.id) ? null : current));
+      setRealParticipants((prev) =>
+        prev.map((p) => (String(p.id) === String(user?.id) ? { ...p, isScreenSharing: false } : p))
+      );
+
+      socketService.stopScreenShare(meetingId, (ack) => {
+        if (!ack?.success && ack?.message) {
+          console.warn('[ScreenShare Stop]', ack.message);
+        }
+      });
+
       try {
         await livekitService.stopScreenShare();
-        setIsScreenSharing(false);
-        setActiveScreenSharerId((current) => (current === String(user?.id) ? null : current));
-        socketService.stopScreenShare(meetingId, (ack) => {
-          if (!ack?.success && ack?.message) {
-            console.warn('[ScreenShare Stop]', ack.message);
-          }
-        });
-        showToast('Screen sharing stopped.', 'info');
       } catch (err) {
-        showToast(err.message || 'Failed to stop screen sharing.', 'error');
+        console.warn('[LiveKit] stopScreenShare warning:', err);
       }
+      showToast('Screen sharing stopped.', 'info');
     } else {
       if (activeScreenSharerId && String(activeScreenSharerId) !== String(user?.id)) {
         showToast('Another participant is already sharing their screen.', 'error');
         return;
       }
+
+      const attemptId = ++screenShareAttemptRef.current;
 
       socketService.startScreenShare(meetingId, async (ack) => {
         if (!ack?.success) {
@@ -969,12 +1138,27 @@ export function MeetingRoomPage() {
           return;
         }
 
+        if (screenShareAttemptRef.current !== attemptId) {
+          socketService.stopScreenShare(meetingId);
+          return;
+        }
+
         try {
           await livekitService.startScreenShare();
+          if (screenShareAttemptRef.current !== attemptId) {
+            await livekitService.stopScreenShare();
+            socketService.stopScreenShare(meetingId);
+            return;
+          }
+          isScreenSharingRef.current = true;
           setIsScreenSharing(true);
           setActiveScreenSharerId(String(user?.id));
           showToast('Screen sharing started.', 'success');
         } catch (captureErr) {
+          isScreenSharingRef.current = false;
+          setIsScreenSharing(false);
+          setLocalScreenStream(null);
+          setActiveScreenSharerId((current) => (current === String(user?.id) ? null : current));
           socketService.stopScreenShare(meetingId);
           showToast(captureErr.message || 'Screen capture was cancelled or failed.', 'error');
         }
@@ -985,6 +1169,9 @@ export function MeetingRoomPage() {
   const handleToggleMute = () => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
+    if (nextMuted) {
+      setLocalIsSpeaking(false);
+    }
     initialMediaRef.current.isMuted = nextMuted;
     saveActiveRoomSession(meetingId, {
       initialMicOn: !nextMuted,
@@ -1426,58 +1613,52 @@ export function MeetingRoomPage() {
 
       <div className="ms-room-workspace">
         <section className="ms-room-stage" aria-label="Video stage">
-          {isScreenSharing && (
-            <div className="ms-screenshare-banner">
-              <div className="ms-screenshare-stage-preview">
-                <MonitorUp size={24} color="#93c5fd" />
-                <div>
-                  <strong style={{ display: 'block', fontSize: 15, color: '#ffffff' }}>
-                    You are presenting your screen
-                  </strong>
-                  <span style={{ fontSize: 13, color: '#bfdbfe' }}>
-                    Your screen is being shared in real time with all participants.
-                  </span>
-                </div>
-              </div>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleToggleScreenShare}
-              >
-                Stop Sharing
-              </Button>
-            </div>
-          )}
-
-          {!isScreenSharing && activeScreenSharerId && (
-            <div className="ms-screenshare-banner ms-screenshare-banner--remote">
-              <div className="ms-screenshare-stage-preview">
-                <MonitorUp size={24} color="#93c5fd" />
-                <div>
-                  <strong style={{ display: 'block', fontSize: 15, color: '#ffffff' }}>
-                    {realParticipants.find((p) => String(p.id) === String(activeScreenSharerId))?.name || 'A participant'} is presenting
-                  </strong>
-                  <span style={{ fontSize: 13, color: '#bfdbfe' }}>
-                    Viewing shared screen in real time.
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className={`ms-video-grid ${getVideoGridLayoutClass(orderedDisplayParticipants.length)}`}>
-            {orderedDisplayParticipants.map((participant) => (
-              <VideoTile
-                key={participant.id}
-                participant={participant}
-                isSelf={Boolean(participant.isSelf)}
-                isPinned={pinnedId === participant.id}
-                onTogglePin={(id) =>
-                  setPinnedId((prev) => (prev === id ? null : id))
-                }
+          {resolvedScreenSharerId ? (
+            <div
+              className={`ms-presentation-layout ${
+                activeSidebar ? 'ms-presentation-layout--with-sidebar' : ''
+              }`}
+            >
+              <ScreenShareStage
+                stream={presentationStream}
+                presenter={presentationPresenter}
+                isLocalPresenter={isLocalPresenter}
+                onStopSharing={handleToggleScreenShare}
               />
-            ))}
-          </div>
+
+              <div
+                className="ms-participant-strip"
+                aria-label="Meeting participants"
+              >
+                {orderedDisplayParticipants.map((participant) => (
+                  <VideoTile
+                    key={participant.id}
+                    participant={participant}
+                    isSelf={Boolean(participant.isSelf)}
+                    isPinned={pinnedId === participant.id}
+                    compact
+                    onTogglePin={(id) =>
+                      setPinnedId((prev) => (prev === id ? null : id))
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className={`ms-video-grid ${getVideoGridLayoutClass(orderedDisplayParticipants.length)}`}>
+              {orderedDisplayParticipants.map((participant) => (
+                <VideoTile
+                  key={participant.id}
+                  participant={participant}
+                  isSelf={Boolean(participant.isSelf)}
+                  isPinned={pinnedId === participant.id}
+                  onTogglePin={(id) =>
+                    setPinnedId((prev) => (prev === id ? null : id))
+                  }
+                />
+              ))}
+            </div>
+          )}
         </section>
 
         {activeSidebar && (
